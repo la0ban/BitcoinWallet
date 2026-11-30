@@ -238,18 +238,35 @@ $keepkey.on("click", async (e) => {
   $("#keyring select").val(await wallet.transport.getDeviceID());
 });
 
+// Pairing over HTTP fails with a bare "Network Error" when nothing is listening,
+// which otherwise leaves the buttons looking dead. Surface a readable message.
+function reportPairError(what: string, url: string, err: unknown, resultsSelector: string) {
+  console.error(`Failed to pair ${what}:`, err);
+  const msg = `Could not connect to the ${what} at ${url}. Make sure it is running.`;
+  $(resultsSelector).val(msg);
+  alert(msg);
+}
+
 $keepkeybridge.on("click", async (e) => {
   e.preventDefault();
-  wallet = await kkbridgeAdapter.pairDevice("http://localhost:1646");
-  window["wallet"] = wallet;
-  $("#keyring select").val(await wallet.transport.getDeviceID());
+  try {
+    wallet = await kkbridgeAdapter.pairDevice("http://localhost:1646");
+    window["wallet"] = wallet;
+    $("#keyring select").val(await wallet.transport.getDeviceID());
+  } catch (err) {
+    reportPairError("KeepKey Desktop bridge", "http://localhost:1646", err, "#manageResults");
+  }
 });
 
 $kkemu.on("click", async (e) => {
   e.preventDefault();
-  wallet = await kkemuAdapter.pairDevice("http://localhost:5000");
-  window["wallet"] = wallet;
-  $("#keyring select").val(await wallet.transport.getDeviceID());
+  try {
+    wallet = await kkemuAdapter.pairDevice("http://localhost:5000");
+    window["wallet"] = wallet;
+    $("#keyring select").val(await wallet.transport.getDeviceID());
+  } catch (err) {
+    reportPairError("KeepKey emulator (Docker)", "http://localhost:5000", err, "#manageResults");
+  }
 });
 
 // Update settings button visibility based on wallet connection
@@ -425,22 +442,30 @@ $("#settings-keepkey").on("click", async (e) => {
 
 $("#settings-keepkeybridge").on("click", async (e) => {
   e.preventDefault();
-  wallet = await kkbridgeAdapter.pairDevice("http://localhost:1646");
-  window["wallet"] = wallet;
-  const deviceID = await wallet.transport.getDeviceID();
-  $("#keyring").val(deviceID);
-  $("#settings-keyring").val(deviceID);
-  updateSettingsButtonVisibility();
+  try {
+    wallet = await kkbridgeAdapter.pairDevice("http://localhost:1646");
+    window["wallet"] = wallet;
+    const deviceID = await wallet.transport.getDeviceID();
+    $("#keyring").val(deviceID);
+    $("#settings-keyring").val(deviceID);
+    updateSettingsButtonVisibility();
+  } catch (err) {
+    reportPairError("KeepKey Desktop bridge", "http://localhost:1646", err, "#settings-manageResults");
+  }
 });
 
 $("#settings-kkemu").on("click", async (e) => {
   e.preventDefault();
-  wallet = await kkemuAdapter.pairDevice("http://localhost:5000");
-  window["wallet"] = wallet;
-  const deviceID = await wallet.transport.getDeviceID();
-  $("#keyring").val(deviceID);
-  $("#settings-keyring").val(deviceID);
-  updateSettingsButtonVisibility();
+  try {
+    wallet = await kkemuAdapter.pairDevice("http://localhost:5000");
+    window["wallet"] = wallet;
+    const deviceID = await wallet.transport.getDeviceID();
+    $("#keyring").val(deviceID);
+    $("#settings-keyring").val(deviceID);
+    updateSettingsButtonVisibility();
+  } catch (err) {
+    reportPairError("KeepKey emulator (Docker)", "http://localhost:5000", err, "#settings-manageResults");
+  }
 });
 
 // Settings modal device management buttons
