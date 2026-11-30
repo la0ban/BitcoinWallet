@@ -2,9 +2,13 @@ import "regenerator-runtime/runtime";
 
 import * as core from "@keepkey/hdwallet-core";
 import * as keepkey from "@keepkey/hdwallet-keepkey";
+import { NativeAdapter } from "@shapeshiftoss/hdwallet-native";
+import { NativeHDWallet } from "@shapeshiftoss/hdwallet-native/dist/native";
+import { Mnemonic as BIP39Mnemonic } from "@shapeshiftoss/hdwallet-native/dist/crypto/isolation/engines/default/bip39";
 import * as keepkeyTcp from "@keepkey/hdwallet-keepkey-tcp";
 import * as keepkeyWebUSB from "@keepkey/hdwallet-keepkey-webusb";
 import * as sigUtil from "@metamask/eth-sig-util";
+import { validateMnemonic, wordlists } from "bip39";
 import { TypedData } from "eip-712";
 import $ from "jquery";
 import Web3 from "web3";
@@ -231,11 +235,39 @@ const $keepkeybridge = $("#keepkeybridge");
 const $kkemu = $("#kkemu");
 const $keyring = $("#keyring");
 
+const NO_WEBUSB_MSG =
+  "This browser cannot talk to a KeepKey over USB (Safari and Firefox don't support WebUSB). " +
+  "Open this page in Chrome, or use the Bridge button with KeepKey Desktop running.";
+
+function reportKeepKeyPairError(err: unknown, resultsSelector: string) {
+  console.error("Failed to pair KeepKey:", err);
+  const msg = navigator["usb"] ? `Could not pair KeepKey: ${err instanceof Error ? err.message : err}` : NO_WEBUSB_MSG;
+  $(resultsSelector).val(msg);
+  alert(msg);
+}
+
+const nativeAdapter = NativeAdapter.useKeyring(keyring);
+
+function pairNative(resultsSelector: string) {
+  // Store target so mnemonicEntered knows where to report
+  (window as any)._nativeResultsSelector = resultsSelector;
+  window["mnemonicOpen"]();
+  $(resultsSelector).val("Enter your seed phrase below, then click 'Load Custom Mnemonic'.");
+}
+
+$("#native").on("click", (e) => { e.preventDefault(); pairNative("#manageResults"); });
+$("#settings-native").on("click", (e) => { e.preventDefault(); pairNative("#settings-manageResults"); });
+$("#kyc-pair-native").on("click", (e) => { e.preventDefault(); pairNative("#manageResults"); });
+
 $keepkey.on("click", async (e) => {
   e.preventDefault();
-  wallet = await keepkeyAdapter.pairDevice(undefined, /*tryDebugLink=*/ true);
-  window["wallet"] = wallet;
-  $("#keyring select").val(await wallet.transport.getDeviceID());
+  try {
+    wallet = await keepkeyAdapter.pairDevice(undefined, /*tryDebugLink=*/ true);
+    window["wallet"] = wallet;
+    $("#keyring select").val(await wallet.transport.getDeviceID());
+  } catch (err) {
+    reportKeepKeyPairError(err, "#manageResults");
+  }
 });
 
 // Pairing over HTTP fails with a bare "Network Error" when nothing is listening,
@@ -399,14 +431,65 @@ window["mnemonicOpen"] = function () {
   document.getElementById("#mnemonicModal").className = "modal opened";
 };
 
+let noPassphraseWallet: any = null;
+
+async function createNativeWallet(mnemonic: string, passphrase: string): Promise<any> {
+  if (!passphrase) return new NativeHDWallet({ deviceId: "native", mnemonic } as any);
+  const seed = await (await BIP39Mnemonic.create(mnemonic)).toSeed(passphrase);
+  return new NativeHDWallet({
+    deviceId: "native",
+    secp256k1MasterKey: await seed.toSecp256k1MasterKey(),
+    ed25519MasterKey: await seed.toEd25519MasterKey(),
+    starkMasterKey: await seed.toStarkMasterKey(),
+  } as any);
+}
+
+// NativeHDWallet doesn't validate, so a typo would silently open a different, empty wallet.
+function mnemonicProblem(words: string[]): string | null {
+  const unknown = words.map((w, i) => (wordlists.english.includes(w) ? "" : `word ${i + 1} ("${w}")`)).filter(Boolean);
+  if (unknown.length) return `Not a seed word: ${unknown.join(", ")}. Check the spelling.`;
+  if (![12, 15, 18, 21, 24].includes(words.length)) return `A seed phrase has 12, 15, 18, 21 or 24 words; this one has ${words.length}.`;
+  if (!validateMnemonic(words.join(" "))) return "Every word is valid, but the phrase fails its checksum: a word is wrong or two are swapped.";
+  return null;
+}
+
 window["mnemonicEntered"] = async function () {
   const input = document.getElementById("#mnemonicInput") as HTMLInputElement;
-  wallet.loadDevice({ mnemonic: input.value });
+  const passInput = document.getElementById("#passphraseInput2") as HTMLInputElement;
+  const errorEl = document.getElementById("mnemonicError");
+  const words = input.value.normalize("NFKD").toLowerCase().split(/\s+/).filter(Boolean);
+  const passphrase = passInput ? passInput.value : "";
+  const resultsSelector = (window as any)._nativeResultsSelector || "#manageResults";
+  const problem = mnemonicProblem(words);
+  errorEl.textContent = problem || "";
+  errorEl.style.display = problem ? "block" : "none";
+  if (problem) return;
   document.getElementById("#mnemonicModal").className = "modal";
+  $(resultsSelector).val("Loading wallet…");
+  try {
+    if (keyring.get("native")) keyring.remove("native");
+    const mnemPhrase = words.join(" ");
+    const nativeWallet = await createNativeWallet(mnemPhrase, passphrase);
+    keyring.add(nativeWallet, "native");
+    await nativeWallet.initialize();
+    noPassphraseWallet = passphrase ? await createNativeWallet(mnemPhrase, "") : null;
+    await noPassphraseWallet?.initialize();
+    wallet = nativeWallet;
+    window["wallet"] = wallet;
+    await deviceConnected("native");
+    const spaceNote = passphrase !== passphrase.trim() ? " The passphrase starts or ends with a space, and spaces count." : "";
+    const msg = `Seed loaded: ${words.length} words, ${passphrase ? "with passphrase" : "no passphrase"}.${spaceNote}`;
+    $(resultsSelector).val(msg);
+    $(".seed-status").text(msg);
+  } catch (err) {
+    const msg = `Failed to load seed: ${err instanceof Error ? err.message : err}`;
+    $(resultsSelector).val(msg);
+    $(".seed-status").text(msg);
+  }
 };
 
 window["useTestWallet"] = async function () {
-  console.warn("Native wallet removed — useTestWallet unavailable");
+  await pairNative("#manageResults");
 };
 
 /**
@@ -432,12 +515,16 @@ $("#settings-button").on("click", () => {
 // Settings modal device pairing buttons
 $("#settings-keepkey").on("click", async (e) => {
   e.preventDefault();
-  wallet = await keepkeyAdapter.pairDevice(undefined, /*tryDebugLink=*/ true);
-  window["wallet"] = wallet;
-  const deviceID = await wallet.transport.getDeviceID();
-  $("#keyring").val(deviceID);
-  $("#settings-keyring").val(deviceID);
-  updateSettingsButtonVisibility();
+  try {
+    wallet = await keepkeyAdapter.pairDevice(undefined, /*tryDebugLink=*/ true);
+    window["wallet"] = wallet;
+    const deviceID = await wallet.transport.getDeviceID();
+    $("#keyring").val(deviceID);
+    $("#settings-keyring").val(deviceID);
+    updateSettingsButtonVisibility();
+  } catch (err) {
+    reportKeepKeyPairError(err, "#settings-manageResults");
+  }
 });
 
 $("#settings-keepkeybridge").on("click", async (e) => {
@@ -850,6 +937,32 @@ function initializeChainInfoTable() {
     tbody.append(xrpRow);
   }
 
+  // Group 5: Tron (single row)
+  const tronChain = CHAIN_CONFIGS.find((c) => c.architecture === "Tron");
+  if (tronChain) {
+    const tronRow = $("<tr>").attr("data-chain-id", tronChain.id);
+    tronRow.append(
+      $("<td>").css({ "font-weight": "700", "font-size": "1.5em", color: "#FF0013",
+        "border-right": "2px solid rgba(255,255,255,0.1)", padding: "1.5em" }).text("Tron")
+    );
+    const tronIconCell = $("<td>").css({ "text-align": "center", padding: "1.2em" });
+    if (tronChain.icon) {
+      tronIconCell.append($("<img>").attr("src", tronChain.icon).css({
+        width: "50px", height: "50px", "object-fit": "contain",
+        "border-radius": "50%", background: "rgba(255,255,255,0.05)", padding: "6px",
+      }));
+    }
+    tronRow.append(tronIconCell);
+    tronRow.append(
+      $("<td>").css({ "font-weight": "700", "font-size": "1.4em", color: tronChain.color, padding: "1.2em" }).text(tronChain.name)
+    );
+    tronRow.append(
+      $("<td>").css({ "font-family": "'Courier New', monospace", "font-size": "1.1em",
+        opacity: "0.9", color: "var(--keepkey-light-gray)", padding: "1.2em", "word-break": "break-all" }).text(tronChain.caip)
+    );
+    tbody.append(tronRow);
+  }
+
   tableBody.append(tbody);
 }
 
@@ -1040,7 +1153,7 @@ $("#kyc-pair-keepkey").on("click", async function (e) {
     await updateKycAddressPreview();
   } catch (error) {
     console.error("Failed to pair KeepKey:", error);
-    alert("Failed to pair KeepKey. Please make sure it's connected.");
+    alert(navigator["usb"] ? "Failed to pair KeepKey. Please make sure it's connected." : NO_WEBUSB_MSG);
   }
 });
 
@@ -4238,4 +4351,411 @@ $btcTxSegWitNative.on("click", async (e) => {
 
   // set mnemonic back to alcohol abuse
   await wallet.loadDevice({ mnemonic });
+});
+
+// Tron address scan with live balances
+const USDT_TRC20 = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+// Keyless TronGrid answers 429 to anything faster than about one request per second.
+const TRONGRID_GAP_MS = 1150;
+
+const TRON_PATH_STYLES: Record<string, (n: number) => string> = {
+  keepkey: (n) => `m/44'/195'/${n}'/0/0`,
+  tronlink: (n) => `m/44'/195'/0'/0/${n}`,
+  eth: (n) => `m/44'/60'/0'/0/${n}`,
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function pacedJsonClient(baseUrl: string, gapMs: number) {
+  let nextSlot = 0;
+  return async (path: string, body?: object): Promise<any> => {
+    let lastError = "";
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const start = Math.max(Date.now(), nextSlot);
+      nextSlot = start + gapMs;
+      await sleep(start - Date.now());
+      try {
+        const res = await fetch(
+          `${baseUrl}${path}`,
+          body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined
+        );
+        if (res.ok) return await res.json();
+        lastError = `HTTP ${res.status}`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+      nextSlot += 2000 * attempt;
+    }
+    throw new Error(`${new URL(baseUrl).host} lookup failed: ${lastError}`);
+  };
+}
+
+const tronGridRequest = pacedJsonClient("https://api.trongrid.io", TRONGRID_GAP_MS);
+
+function tronAddressToHex(address: string): string {
+  let n = BigInt(0);
+  for (const ch of address) n = n * BigInt(58) + BigInt(BASE58_ALPHABET.indexOf(ch));
+  return n.toString(16).padStart(50, "0").slice(2, 42);
+}
+
+async function ethToTronAddress(ethAddress: string): Promise<string> {
+  const raw = new Uint8Array(("41" + ethAddress.replace(/^0x/, "").toLowerCase()).match(/.{2}/g)!.map((b) => parseInt(b, 16)));
+  const hash1 = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+  const hash2 = new Uint8Array(await crypto.subtle.digest("SHA-256", hash1));
+  const full = new Uint8Array([...raw, ...hash2.slice(0, 4)]);
+  let num = BigInt("0x" + Array.from(full, (b) => b.toString(16).padStart(2, "0")).join(""));
+  let result = "";
+  while (num > BigInt(0)) {
+    result = BASE58_ALPHABET[Number(num % BigInt(58))] + result;
+    num = num / BigInt(58);
+  }
+  return result;
+}
+
+async function deriveTronAddress(w: any, path: string): Promise<string> {
+  const addressNList = core.bip32ToAddressNList(path);
+  if (path.startsWith("m/44'/60'")) return ethToTronAddress(await w.ethGetAddress({ addressNList, showDisplay: false }));
+  return (await w.tronGetAddress({ addressNList, showDisplay: false })) || "";
+}
+
+type TronBalance = { trx: number; usdt: number; used: boolean } | { error: string };
+
+async function fetchTronBalances(address: string): Promise<TronBalance> {
+  try {
+    const account = (await tronGridRequest(`/v1/accounts/${address}`)).data?.[0];
+    if (!account) {
+      // No account record means it never received TRX, but it can still have received USDT.
+      const history = await tronGridRequest(`/v1/accounts/${address}/transactions/trc20?limit=1&contract_address=${USDT_TRC20}`);
+      if (!history.data?.length) return { trx: 0, usdt: 0, used: false };
+    }
+    const call = await tronGridRequest("/wallet/triggerconstantcontract", {
+      owner_address: address,
+      contract_address: USDT_TRC20,
+      function_selector: "balanceOf(address)",
+      parameter: tronAddressToHex(address).padStart(64, "0"),
+      visible: true,
+    });
+    if (!call.constant_result?.[0]) throw new Error("USDT contract returned no result");
+    return { trx: (account?.balance || 0) / 1e6, usdt: Number(BigInt("0x" + call.constant_result[0])) / 1e6, used: true };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+const formatAmount = (n: number, digits = 6) =>
+  n > 0 && n < 10 ** -digits ? `< ${(10 ** -digits).toFixed(digits)}` : n.toLocaleString(undefined, { maximumFractionDigits: digits });
+const tableCell = () => $("<td>").css("padding", "0.5em");
+// The page stylesheet forces td text white with !important, so inline colors need it too.
+const importantColor = ($el: JQuery, color: string) => {
+  $el[0].style.setProperty("color", color, "important");
+  return $el;
+};
+
+$("#tronScanAll").on("click", async (e) => {
+  e.preventDefault();
+  const tbody = $("#tronAddrRows");
+  const status = $("#tronScanStatus");
+  const button = $("#tronScanAll");
+  tbody.empty();
+  if (!wallet) {
+    status.text("No wallet loaded. Click Native and enter your seed first.");
+    return;
+  }
+  const from = Math.max(0, parseInt($("#tronScanFrom").val() as string) || 0);
+  const to = Math.max(from, parseInt($("#tronScanTo").val() as string) || 0);
+  const onlyUsed = $("#tronOnlyUsed").is(":checked");
+  const styleChoice = $("#tronPathStyle").val() as string;
+  const styles = styleChoice === "all" ? Object.keys(TRON_PATH_STYLES) : [styleChoice];
+  const prefixInput = (($("#tronPrefixes").val() as string) || "").split(/[\s,]+/).filter(Boolean);
+  const prefixes = prefixInput.map((p) => p.toLowerCase());
+  const wallets: { w: any; label: string }[] = [{ w: wallet, label: "" }];
+  if ($("#tronAlsoNoPassphrase").is(":checked") && noPassphraseWallet && wallet === keyring.get("native")) {
+    wallets[0].label = "with passphrase";
+    wallets.push({ w: noPassphraseWallet, label: "no passphrase" });
+  }
+
+  button.prop("disabled", true);
+  try {
+    const rows: { address: string; match: boolean; $tr: JQuery; $used: JQuery; $trx: JQuery; $usdt: JQuery }[] = [];
+    const seen = new Set<string>();
+    for (const { w, label } of wallets) {
+      for (const style of styles) {
+        for (let n = from; n <= to; n++) {
+          const path = TRON_PATH_STYLES[style](n);
+          if (seen.has(label + path)) continue;
+          seen.add(label + path);
+          status.text(`Deriving addresses… ${seen.size}`);
+          let address = "";
+          let error = "";
+          try {
+            address = await deriveTronAddress(w, path);
+            if (!address) error = "no address returned";
+          } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+          }
+          const match = !!address && prefixes.some((p) => address.toLowerCase().startsWith(p));
+          const $addr = tableCell().css("word-break", "break-all").text(address || error);
+          if (error) importantColor($addr, "red");
+          if (match) importantColor($addr.css("font-weight", "bold"), "var(--keepkey-gold)");
+          const $used = tableCell().text(address ? "…" : "");
+          const $trx = tableCell().text(address ? "…" : "");
+          const $usdt = tableCell().text(address ? "…" : "");
+          const $tr = $("<tr>")
+            .css("border-bottom", "1px solid rgba(255,255,255,0.1)")
+            .append(tableCell().text(String(n)))
+            .append(tableCell().css({ "font-size": "0.75em", opacity: "0.7" }).text(label ? `${path} (${label})` : path))
+            .append($addr, $used, $trx, $usdt)
+            .toggle(!onlyUsed || match || !!error);
+          tbody.append($tr);
+          rows.push({ address, match, $tr, $used, $trx, $usdt });
+        }
+      }
+    }
+
+    const matches = rows.filter((r) => r.match).length;
+    const matchNote = prefixes.length ? ` Addresses starting with ${prefixInput.join(" / ")}: ${matches}.` : "";
+    const toCheck = rows.filter((r) => r.address);
+    let checked = 0;
+    let used = 0;
+    let funded = 0;
+    let failed = 0;
+    for (const r of toCheck) {
+      if (failed >= 3) break;
+      const minutesLeft = Math.ceil(((toCheck.length - checked) * 2 * TRONGRID_GAP_MS) / 60000);
+      status.text(`Checking history and balances: ${checked + 1} of ${toCheck.length} (about ${minutesLeft} min left).${matchNote}`);
+      const balance = await fetchTronBalances(r.address);
+      checked++;
+      if ("error" in balance) {
+        failed++;
+        r.$used.text("?");
+        importantColor(r.$trx.text("failed"), "red");
+        importantColor(r.$usdt.text(balance.error), "red");
+        r.$tr.show();
+        continue;
+      }
+      r.$used.text(balance.used ? "yes" : "no");
+      r.$trx.text(formatAmount(balance.trx));
+      r.$usdt.text(formatAmount(balance.usdt));
+      if (balance.used) {
+        used++;
+        r.$tr.show();
+      }
+      if (balance.trx > 0 || balance.usdt > 0) {
+        funded++;
+        r.$tr.css("background", "rgba(247,147,26,0.15)").show();
+      }
+    }
+    const failedNote = failed ? ` ${failed} lookups failed (in red), so those balances are unknown, not zero.` : "";
+    const stoppedNote = checked < toCheck.length ? " Stopped early because TronGrid keeps failing: wait a minute, then scan again." : "";
+    status.text(`Done. Checked ${checked} of ${toCheck.length} addresses: ${used} ever used, ${funded} with a balance.${failedNote}${stoppedNote}${matchNote}`);
+  } finally {
+    button.prop("disabled", false);
+  }
+});
+
+// Bitcoin address scan with live balances
+const BTC_ADDRESS_TYPES = [
+  { name: "Legacy", purpose: 44, scriptType: core.BTCInputScriptType.SpendAddress },
+  { name: "SegWit", purpose: 49, scriptType: core.BTCInputScriptType.SpendP2SHWitness },
+  { name: "Native SegWit", purpose: 84, scriptType: core.BTCInputScriptType.SpendWitness },
+];
+const BTC_GAP_LIMIT = 20;
+const esploraRequest = pacedJsonClient("https://blockstream.info/api", 250);
+
+type BtcAddressInfo = { txCount: number; balance: number } | { error: string };
+
+async function fetchBtcAddressInfo(address: string): Promise<BtcAddressInfo> {
+  try {
+    const { chain_stats: c, mempool_stats: m } = await esploraRequest(`/address/${address}`);
+    return {
+      txCount: c.tx_count + m.tx_count,
+      balance: (c.funded_txo_sum - c.spent_txo_sum + m.funded_txo_sum - m.spent_txo_sum) / 1e8,
+    };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function btcRow(typeName: string, pathText: string, address: string): JQuery {
+  return $("<tr>")
+    .css("border-bottom", "1px solid rgba(255,255,255,0.1)")
+    .append(tableCell().text(typeName))
+    .append(tableCell().css({ "font-size": "0.75em", opacity: "0.7" }).text(pathText))
+    .append(tableCell().css("word-break", "break-all").text(address));
+}
+
+$("#btcScanAll").on("click", async (e) => {
+  e.preventDefault();
+  const tbody = $("#btcAddrRows");
+  const status = $("#btcScanStatus");
+  const button = $("#btcScanAll");
+  tbody.empty();
+  if (!wallet) {
+    status.text("No wallet loaded. Click Native and enter your seed first.");
+    return;
+  }
+  const wallets: { w: any; label: string }[] = [{ w: wallet, label: "" }];
+  if ($("#btcAlsoNoPassphrase").is(":checked") && noPassphraseWallet && wallet === keyring.get("native")) {
+    wallets[0].label = "with passphrase";
+    wallets.push({ w: noPassphraseWallet, label: "no passphrase" });
+  }
+
+  let checked = 0;
+  let used = 0;
+  let funded = 0;
+  let failed = 0;
+  let total = 0;
+  button.prop("disabled", true);
+  try {
+    // Standard wallet discovery: stop after 20 unused addresses in a row, and at the first unused account.
+    scan: for (const { w, label } of wallets) {
+      for (const type of BTC_ADDRESS_TYPES) {
+        for (let account = 0; ; account++) {
+          let accountUsed = false;
+          for (const chain of [0, 1]) {
+            if (chain === 1 && !accountUsed) break;
+            let gap = 0;
+            for (let i = 0; gap < BTC_GAP_LIMIT; i++) {
+              if (failed >= 3) break scan;
+              const path = `m/${type.purpose}'/0'/${account}'/${chain}/${i}`;
+              const pathText = label ? `${path} (${label})` : path;
+              status.text(`Checking ${type.name} account ${account}, ${chain ? "change" : "receive"} address ${i}${label ? ` (${label})` : ""}. ${checked} checked so far.`);
+              let address = "";
+              let info: BtcAddressInfo;
+              try {
+                address = await w.btcGetAddress({
+                  addressNList: core.bip32ToAddressNList(path),
+                  coin: "Bitcoin",
+                  scriptType: type.scriptType,
+                  showDisplay: false,
+                });
+                info = await fetchBtcAddressInfo(address);
+              } catch (err) {
+                info = { error: err instanceof Error ? err.message : String(err) };
+              }
+              checked++;
+              if ("error" in info) {
+                failed++;
+                gap++;
+                tbody.append(btcRow(type.name, pathText, address).append(importantColor(tableCell().text("failed"), "red"), importantColor(tableCell().text(info.error), "red")));
+                continue;
+              }
+              if (info.txCount === 0) {
+                gap++;
+                // Always list each type's first address so an empty wallet still shows what was checked.
+                if (account === 0 && chain === 0 && i === 0) tbody.append(btcRow(type.name, pathText, address).append(tableCell().text("0"), tableCell().text("0")));
+                continue;
+              }
+              gap = 0;
+              accountUsed = true;
+              used++;
+              const $tr = btcRow(type.name, pathText, address).append(tableCell().text(String(info.txCount)), tableCell().text(formatAmount(info.balance, 8)));
+              if (info.balance > 0) {
+                funded++;
+                total += info.balance;
+                $tr.css("background", "rgba(247,147,26,0.15)");
+              }
+              tbody.append($tr);
+            }
+          }
+          if (!accountUsed) break;
+        }
+      }
+    }
+    const summary = used ? `${used} used addresses, ${funded} with a balance, total ${formatAmount(total, 8)} BTC.` : "No used addresses found.";
+    const failedNote = failed ? ` ${failed} lookups failed (in red)${failed >= 3 ? ", so the scan stopped early: wait a minute, then scan again" : ""}.` : "";
+    status.text(`Done. Checked ${checked} addresses. ${summary}${failedNote}`);
+  } finally {
+    button.prop("disabled", false);
+  }
+});
+
+// Ethereum address check with live ETH and USDT balances
+const USDT_ERC20 = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+const ethRpc = pacedJsonClient("https://ethereum-rpc.publicnode.com", 150);
+
+async function ethRpcCall(method: string, params: unknown[]): Promise<string> {
+  const reply = await ethRpc("", { jsonrpc: "2.0", id: 1, method, params });
+  if (reply.error) throw new Error(reply.error.message);
+  return reply.result;
+}
+
+async function fetchEthBalances(address: string): Promise<{ eth: number; usdt: number } | { error: string }> {
+  try {
+    const wei = await ethRpcCall("eth_getBalance", [address, "latest"]);
+    const usdtUnits = await ethRpcCall("eth_call", [
+      { to: USDT_ERC20, data: "0x70a08231" + address.slice(2).toLowerCase().padStart(64, "0") },
+      "latest",
+    ]);
+    return { eth: Number(BigInt(wei)) / 1e18, usdt: Number(BigInt(usdtUnits)) / 1e6 };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+$("#ethFundScan").on("click", async (e) => {
+  e.preventDefault();
+  const tbody = $("#ethFundRows");
+  const status = $("#ethFundStatus");
+  const button = $("#ethFundScan");
+  tbody.empty();
+  if (!wallet) {
+    status.text("No wallet loaded. Click Native and enter your seed first.");
+    return;
+  }
+  const wallets: { w: any; label: string }[] = [{ w: wallet, label: "" }];
+  if ($("#ethFundAlsoNoPassphrase").is(":checked") && noPassphraseWallet && wallet === keyring.get("native")) {
+    wallets[0].label = "with passphrase";
+    wallets.push({ w: noPassphraseWallet, label: "no passphrase" });
+  }
+
+  let checked = 0;
+  let funded = 0;
+  let failed = 0;
+  button.prop("disabled", true);
+  try {
+    scan: for (const { w, label } of wallets) {
+      const seen = new Set<string>();
+      for (let n = 0; n < 5; n++) {
+        for (const path of [`m/44'/60'/${n}'/0/0`, `m/44'/60'/0'/0/${n}`]) {
+          if (seen.has(path)) continue;
+          seen.add(path);
+          if (failed >= 3) break scan;
+          const pathText = label ? `${path} (${label})` : path;
+          status.text(`Checking ${pathText}. ${checked} checked so far.`);
+          let address = "";
+          let balance: { eth: number; usdt: number } | { error: string };
+          try {
+            address = await w.ethGetAddress({ addressNList: core.bip32ToAddressNList(path), showDisplay: false });
+            balance = await fetchEthBalances(address);
+          } catch (err) {
+            balance = { error: err instanceof Error ? err.message : String(err) };
+          }
+          checked++;
+          const $tr = $("<tr>")
+            .css("border-bottom", "1px solid rgba(255,255,255,0.1)")
+            .append(tableCell().css({ "font-size": "0.75em", opacity: "0.7" }).text(pathText))
+            .append(tableCell().css("word-break", "break-all").text(address));
+          if ("error" in balance) {
+            failed++;
+            $tr.append(importantColor(tableCell().text("failed"), "red"), importantColor(tableCell().text(balance.error), "red"));
+          } else {
+            $tr.append(tableCell().text(formatAmount(balance.eth, 8)), tableCell().text(formatAmount(balance.usdt)));
+            if (balance.eth > 0 || balance.usdt > 0) {
+              funded++;
+              $tr.css("background", "rgba(247,147,26,0.15)");
+            }
+          }
+          tbody.append($tr);
+        }
+      }
+    }
+    const failedNote = failed
+      ? ` ${failed} lookups failed (in red), so those balances are unknown, not zero${failed >= 3 ? "; the scan stopped early, so wait a minute and scan again" : ""}.`
+      : "";
+    status.text(`Done. Checked ${checked} addresses, ${funded} with a balance.${failedNote}`);
+  } finally {
+    button.prop("disabled", false);
+  }
 });

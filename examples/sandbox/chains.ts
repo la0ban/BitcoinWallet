@@ -21,7 +21,7 @@ export interface ChainConfig {
   /** Content element ID */
   contentId: string;
   /** Architecture/consensus type */
-  architecture: "UTXO" | "EVM" | "Tendermint" | "XRP" | "Other";
+  architecture: "UTXO" | "EVM" | "Tendermint" | "XRP" | "Tron" | "Other";
 }
 
 /**
@@ -175,6 +175,17 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     contentId: "blockchain-ripple",
     architecture: "XRP",
   },
+  // Tron
+  {
+    id: "tron",
+    name: "Tron",
+    caip: "tron:0x2b6653dc/slip44:195",
+    icon: getIconUrl("tron:0x2b6653dc/slip44:195"),
+    color: "#FF0013",
+    sortOrder: 14,
+    contentId: "blockchain-tron",
+    architecture: "Tron",
+  },
   // Debug
   {
     id: "debug",
@@ -182,7 +193,7 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     caip: "",
     icon: "",
     color: "#FF6B6B",
-    sortOrder: 14,
+    sortOrder: 15,
     contentId: "blockchain-debug",
     architecture: "Other",
   },

@@ -747,7 +747,7 @@
         left: 0;
         right: 0;
         bottom: 0;
-        z-index: 10;
+        z-index: 100;
       }
 
       .opened:before {
@@ -764,8 +764,10 @@
         left: 50%;
         top: 50%;
         transform: translate(-50%, -50%);
-        z-index: 11;
+        z-index: 101;
         width: 360px;
+        max-height: 90vh;
+        overflow-y: auto;
         box-shadow: 0 10px 30px rgba(247, 147, 26, 0.5);
         display: none;
       }
@@ -1331,12 +1333,63 @@
 
         <!-- Ethereum Tab -->
         <div id="blockchain-ethereum" class="blockchain-content active">
+          <div style="margin-bottom:2em;">
+            <h5>Find Ethereum addresses with funds</h5>
+            <p class="seed-status" style="font-size:0.85em; opacity:0.8;">No seed loaded yet.</p>
+            <p style="font-size:0.85em; opacity:0.8;">
+              Checks the first five accounts in both common layouts, m/44'/60'/N'/0/0 and m/44'/60'/0'/0/N,
+              for ETH and USDT (ERC-20) on Ethereum.
+            </p>
+            <label style="display:flex; align-items:center; gap:0.5em;">
+              <input type="checkbox" id="ethFundAlsoNoPassphrase" checked />
+              Also scan the same seed without the passphrase
+            </label>
+            <button class="button-outline" id="ethFundScan" style="margin:1em 0;">Scan Ethereum addresses</button>
+            <table style="width:100%; border-collapse:collapse; font-family:'Courier New',monospace; font-size:0.85em;">
+              <thead>
+                <tr style="border-bottom:1px solid var(--keepkey-gold); text-align:left;">
+                  <th style="padding:0.5em;">Path</th>
+                  <th style="padding:0.5em;">Address</th>
+                  <th style="padding:0.5em;">ETH</th>
+                  <th style="padding:0.5em;">USDT (ERC-20)</th>
+                </tr>
+              </thead>
+              <tbody id="ethFundRows"></tbody>
+            </table>
+            <p id="ethFundStatus" style="margin-top:0.5em; font-size:0.85em; opacity:0.7;"></p>
+          </div>
           <!-- Tool panels will be dynamically inserted here -->
           <div id="ethereum-tools-container"></div>
         </div>
 
         <!-- Bitcoin Tab -->
         <div id="blockchain-bitcoin" class="blockchain-content">
+          <div style="margin-bottom:2em;">
+            <h5>Find Bitcoin addresses with funds</h5>
+            <p class="seed-status" style="font-size:0.85em; opacity:0.8;">No seed loaded yet.</p>
+            <p style="font-size:0.85em; opacity:0.8;">
+              Checks Legacy (1…), SegWit (3…) and Native SegWit (bc1q…) addresses the way wallets do: account 0 first,
+              then the next account while one is in use, until 20 unused addresses in a row. Taproot (bc1p…) isn't covered.
+            </p>
+            <label style="display:flex; align-items:center; gap:0.5em;">
+              <input type="checkbox" id="btcAlsoNoPassphrase" checked />
+              Also scan the same seed without the passphrase
+            </label>
+            <button class="button-outline" id="btcScanAll" style="margin:1em 0;">Scan Bitcoin addresses</button>
+            <table style="width:100%; border-collapse:collapse; font-family:'Courier New',monospace; font-size:0.85em;">
+              <thead>
+                <tr style="border-bottom:1px solid var(--keepkey-gold); text-align:left;">
+                  <th style="padding:0.5em;">Type</th>
+                  <th style="padding:0.5em;">Path</th>
+                  <th style="padding:0.5em;">Address</th>
+                  <th style="padding:0.5em;">Transactions</th>
+                  <th style="padding:0.5em;">Balance (BTC)</th>
+                </tr>
+              </thead>
+              <tbody id="btcAddrRows"></tbody>
+            </table>
+            <p id="btcScanStatus" style="margin-top:0.5em; font-size:0.85em; opacity:0.7;"></p>
+          </div>
           <!-- Tool panels will be dynamically inserted here -->
           <div id="bitcoin-tools-container"></div>
         </div>
@@ -1369,6 +1422,57 @@
         <div id="blockchain-ripple" class="blockchain-content">
           <!-- Tool panels will be dynamically inserted here -->
           <div id="ripple-tools-container"></div>
+        </div>
+
+        <!-- Tron Tab -->
+        <div id="blockchain-tron" class="blockchain-content">
+          <h5>Tron (TRX / USDT-TRC20)</h5>
+          <p class="seed-status" style="font-size:0.85em; opacity:0.8;">No seed loaded yet.</p>
+          <div style="margin-bottom:1em;">
+            <label for="tronPathStyle" style="display:block; margin-bottom:0.4em; font-size:0.85em; opacity:0.8;">Derivation path style:</label>
+            <select id="tronPathStyle" style="margin-bottom:0.5em; background:#2d2d2d; color:#fff; border:1px solid #555; padding:0.3em 0.5em; border-radius:4px; width:100%;">
+              <option value="all">All three styles below</option>
+              <option value="keepkey">Account varies: m/44'/195'/N'/0/0 (what KeepKey uses)</option>
+              <option value="tronlink">Index varies: m/44'/195'/0'/0/N</option>
+              <option value="eth">Ethereum key as a Tron address: m/44'/60'/0'/0/N</option>
+            </select>
+          </div>
+          <div class="button-group" style="margin-bottom:1em; align-items:center;">
+            <label style="margin-right:0.5em;">From index:</label>
+            <input type="number" id="tronScanFrom" value="0" min="0" style="width:70px; margin-right:1em; color:#fff; background:#2d2d2d; border:1px solid #555;" />
+            <label style="margin-right:0.5em;">To:</label>
+            <input type="number" id="tronScanTo" value="9" min="0" style="width:70px; margin-right:1em; color:#fff; background:#2d2d2d; border:1px solid #555;" />
+            <button class="button-outline" id="tronScanAll">Scan</button>
+          </div>
+          <label for="tronPrefixes" style="display:block; margin-bottom:0.4em; font-size:0.85em; opacity:0.8;">Highlight addresses starting with (optional):</label>
+          <input type="text" id="tronPrefixes" placeholder="e.g. TGT, TGH" style="margin-bottom:1em; background:#2d2d2d; color:#fff; border:1px solid #555; padding:0.3em 0.5em; border-radius:4px; width:100%;" />
+          <label style="display:flex; align-items:center; gap:0.5em;">
+            <input type="checkbox" id="tronAlsoNoPassphrase" checked />
+            Also scan the same seed without the passphrase
+          </label>
+          <label style="display:flex; align-items:center; gap:0.5em; margin-bottom:1em;">
+            <input type="checkbox" id="tronOnlyUsed" checked />
+            Only show addresses that have been used
+          </label>
+          <table id="tronAddrTable" style="width:100%; border-collapse:collapse; font-family:'Courier New',monospace; font-size:0.85em;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--keepkey-gold); text-align:left;">
+                <th style="padding:0.5em;">#</th>
+                <th style="padding:0.5em;">Path</th>
+                <th style="padding:0.5em;">Address</th>
+                <th style="padding:0.5em;">Ever used</th>
+                <th style="padding:0.5em;">TRX</th>
+                <th style="padding:0.5em;">USDT (TRC20)</th>
+              </tr>
+            </thead>
+            <tbody id="tronAddrRows"></tbody>
+          </table>
+          <p id="tronScanStatus" style="margin-top:0.5em; font-size:0.85em; opacity:0.7;"></p>
+          <p style="margin-top:1em; font-size:0.85em; opacity:0.8;">
+            To <strong>send funds</strong>, import your seed phrase into
+            <a href="https://www.tronlink.org" target="_blank" style="color:var(--keepkey-gold)">TronLink</a> (browser extension)
+            and switch accounts until you find the address with funds.
+          </p>
         </div>
 
         <!-- Other Chains Tab (legacy) -->
@@ -1515,8 +1619,11 @@
           <div style="padding: 1em; background-color: var(--keepkey-gray); border-radius: 8px;">
             <p style="margin: 0 0 1em 0; font-weight: bold;">This feature is for <strong>testing only</strong> with disposable test wallets:</p>
             <form>
-              <label for="#mnemonicInput" style="display: block; margin-bottom: 0.5em; font-weight: bold;">Enter Test Mnemonic (12 or 24 words):</label>
+              <label for="#mnemonicInput" style="display: block; margin-bottom: 0.5em; font-weight: bold;">Enter Mnemonic (12 or 24 words):</label>
               <textarea id="#mnemonicInput" rows="3" style="width: 100%; font-family: 'Courier New', monospace; font-size: 0.9em; background-color: var(--keepkey-black); color: var(--keepkey-white); border: 2px solid var(--keepkey-gold);" placeholder="word1 word2 word3 ..."></textarea>
+              <label for="#passphraseInput2" style="display: block; margin-top: 1em; margin-bottom: 0.5em; font-weight: bold;">Passphrase / 25th word (leave blank if none):</label>
+              <input id="#passphraseInput2" type="password" style="width: 100%; font-family: 'Courier New', monospace; font-size: 0.9em; background-color: var(--keepkey-black); color: var(--keepkey-white); border: 2px solid var(--keepkey-gold); padding: 0.4em;" placeholder="optional passphrase" />
+              <p id="mnemonicError" style="display: none; margin: 1em 0 0 0; color: var(--keepkey-error); font-weight: bold;"></p>
             </form>
           </div>
         </div>
