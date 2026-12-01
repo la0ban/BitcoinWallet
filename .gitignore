@@ -31,6 +31,7 @@
 !/examples/sandbox/addressFinderBalancesUI.ts
 !/examples/sandbox/addressFinderUI.ts
 !/examples/sandbox/blockchainTools.ts
+!/examples/sandbox/buildStandalone.js
 !/examples/sandbox/chains.ts
 !/examples/sandbox/developerTools.ts
 !/examples/sandbox/index.html
