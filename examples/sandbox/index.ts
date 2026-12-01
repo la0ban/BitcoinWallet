@@ -4239,3 +4239,66 @@ $btcTxSegWitNative.on("click", async (e) => {
   // set mnemonic back to alcohol abuse
   await wallet.loadDevice({ mnemonic });
 });
+
+/*
+ * Tron address check: compare pasted addresses with the connected device's Tron addresses.
+ * Scans the two common derivation patterns:
+ *   m/44'/195'/i'/0/0  (KeepKey default, account index)
+ *   m/44'/195'/0'/0/i  (TronLink / Trust style, address index)
+ */
+$("#tronCheckRun").on("click", async (e) => {
+  e.preventDefault();
+  const $out = $("#tronCheckResults");
+  if (!wallet) {
+    $out.text("No wallet connected. Pair your KeepKey first.");
+    return;
+  }
+  if (!wallet._supportsTron || typeof wallet.tronGetAddress !== "function") {
+    $out.text("This device or firmware does not support Tron.");
+    return;
+  }
+  const targets = String($("#tronCheckTargets").val() || "")
+    .split(/[\s,]+/)
+    .map((a) => a.trim())
+    .filter((a) => a.length > 0);
+  if (targets.length === 0) {
+    $out.text("Paste at least one Tron address.");
+    return;
+  }
+  const count = Math.max(1, Math.min(200, parseInt(String($("#tronCheckCount").val()), 10) || 20));
+  const H = 0x80000000;
+  const patterns = [
+    { name: "m/44'/195'/i'/0/0", path: (i: number) => [H + 44, H + 195, H + i, 0, 0] },
+    { name: "m/44'/195'/0'/0/i", path: (i: number) => [H + 44, H + 195, H + 0, 0, i] },
+  ];
+  const found = new Map<string, string>();
+  const lines: string[] = [];
+  try {
+    for (const pat of patterns) {
+      for (let i = 0; i < count; i++) {
+        const addressNList = pat.path(i);
+        if (pat.name.endsWith("/0'/0/i") && i === 0) continue; // same path as account 0 above
+        $out.text(`Checking ${pat.name} with i = ${i} ...\n` + lines.join("\n"));
+        const address = await wallet.tronGetAddress({ addressNList, showDisplay: false });
+        if (targets.includes(address) && !found.has(address)) {
+          found.set(address, core.addressNListToBIP32(addressNList));
+          lines.push(`MATCH: ${address} at ${core.addressNListToBIP32(addressNList)}`);
+        }
+        if (found.size === targets.length) break;
+      }
+      if (found.size === targets.length) break;
+    }
+  } catch (err) {
+    lines.push("Error while reading addresses: " + (err && err.message ? err.message : String(err)));
+  }
+  const summary = targets.map((t) =>
+    found.has(t) ? `YES  ${t}  belongs to this KeepKey (${found.get(t)})` : `NO   ${t}  not found in scanned paths`
+  );
+  $out.text(
+    summary.join("\n") +
+      `\n\nScanned the first ${count} addresses of each pattern: ${patterns.map((p) => p.name).join(", ")}.` +
+      (found.size < targets.length
+        ? "\n\"NO\" only means it is not in the scanned range. It could still be on a higher index, under a passphrase-protected wallet, or on a different seed. To use a passphrase, enable it on the device and pair again."
+        : "")
+  );
+});

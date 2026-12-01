@@ -1398,6 +1398,23 @@
           <input type="text" class="xpubResults" placeholder="Results..." />
         </div>
 
+        <!-- Tron Address Check -->
+        <div class="container" id="tronCheck" style="margin-top: 2em;">
+          <h3>Tron Address Check</h3>
+          <p style="opacity: 0.8;">
+            Paste Tron addresses (one per line). The connected KeepKey's Tron addresses are generated without
+            showing them on the device screen and compared with your list. Nothing is sent over the internet.
+          </p>
+          <textarea id="tronCheckTargets" placeholder="T... (one address per line)" style="width: 100%; min-height: 80px;"></textarea>
+          <div style="margin-top: 0.5em;">
+            <label>Addresses to check per derivation path pattern:
+              <input type="number" id="tronCheckCount" value="20" min="1" max="200" style="width: 6em;" />
+            </label>
+            <button class="button" id="tronCheckRun">Check against KeepKey</button>
+          </div>
+          <pre id="tronCheckResults" style="white-space: pre-wrap; word-break: break-all; margin-top: 1em;"></pre>
+        </div>
+
         <!-- Padding for event log -->
         <div style="height: 250px;"></div>
       </div>
