@@ -69,7 +69,7 @@ function concatBytes(prefix: number[], body: Uint8Array): Uint8Array {
   return out;
 }
 
-function toHex(bytes: Uint8Array): string {
+export function toHex(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
   return out;
@@ -355,8 +355,12 @@ export interface ScanPlan {
   deviceCalls: number;
 }
 
-export function planScan(templates: PathTemplate[], range: ScanRange): ScanPlan {
-  const prefixes = new Set<string>();
+/**
+ * Every distinct hardened prefix a scan of these templates and range asks its key source for. These are exactly the
+ * keys that have to be exported ahead of time when the scan runs from a file instead of a device.
+ */
+export function scanPrefixes(templates: PathTemplate[], range: ScanRange): number[][] {
+  const prefixes = new Map<string, number[]>();
   for (const t of templates) {
     const prefixLength = hardenedPrefixLength(t);
     const inPrefix = (v: PathVariable) => t.segments.slice(0, prefixLength).some((s) => s.variable === v);
@@ -365,11 +369,18 @@ export function planScan(templates: PathTemplate[], range: ScanRange): ScanPlan 
     const iMax = inPrefix("i") ? range.addresses : 1;
     for (let a = 0; a < aMax; a++) {
       for (let c = 0; c < cMax; c++) {
-        for (let i = 0; i < iMax; i++) prefixes.add(concretePath(t, a, c, i).slice(0, prefixLength).join("/"));
+        for (let i = 0; i < iMax; i++) {
+          const prefix = concretePath(t, a, c, i).slice(0, prefixLength);
+          prefixes.set(prefix.join("/"), prefix);
+        }
       }
     }
   }
-  return { keys: countKeys(templates, range), deviceCalls: prefixes.size };
+  return Array.from(prefixes.values());
+}
+
+export function planScan(templates: PathTemplate[], range: ScanRange): ScanPlan {
+  return { keys: countKeys(templates, range), deviceCalls: scanPrefixes(templates, range).length };
 }
 
 /*
@@ -399,6 +410,8 @@ export interface ScanOptions {
   onProgress?: (progress: ScanProgress) => void;
   /** Checked between steps; return true to stop the scan (it then rejects with ScanCancelled). */
   shouldCancel?: () => boolean;
+  /** Name of the wallet being scanned, recorded on every run. Used when several wallets are scanned together. */
+  source?: string;
 }
 
 export interface TemplateRun {
@@ -407,8 +420,10 @@ export interface TemplateRun {
   planned: number;
   /** Keys actually computed. Less than planned only if `error` is set. */
   scanned: number;
-  /** Set when the device refused this path; the template was then skipped from that point. */
+  /** Set when the key source could not supply this path; the template was then skipped from that point. */
   error?: string;
+  /** Which wallet this run belongs to, when several were scanned together. */
+  source?: string;
 }
 
 export interface ScanResult {
@@ -434,6 +449,17 @@ export class ScanCancelled extends Error {
   constructor() {
     super("Scan cancelled");
     this.name = "ScanCancelled";
+  }
+}
+
+/**
+ * Thrown by a key source that simply does not have the requested path (a public-keys file prepared for fewer
+ * accounts, say). The pattern is skipped from that point and reported; the rest of the scan continues.
+ */
+export class PathUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PathUnavailable";
   }
 }
 
@@ -464,6 +490,8 @@ const FATAL_FAILURE_CODES = [4, 5, 6, 7, 11, 12, 99];
 
 /** Any other refusal concerns only the path that was asked for: that pattern is skipped and reported. */
 function isPathLevelFailure(e: unknown): boolean {
+  // The name is checked as well, in case a build step rewrites classes in a way that breaks instanceof for errors.
+  if (e instanceof PathUnavailable || (e as { name?: unknown } | null)?.name === "PathUnavailable") return true;
   const failure = firmwareFailure(e);
   return !!failure && !FATAL_FAILURE_CODES.includes(failure.code as number);
 }
@@ -471,7 +499,7 @@ function isPathLevelFailure(e: unknown): boolean {
 const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export async function scan(options: ScanOptions): Promise<ScanResult> {
-  const { device, templates, range, onProgress, shouldCancel } = options;
+  const { device, templates, range, onProgress, shouldCancel, source } = options;
   if (!Number.isInteger(range.accounts) || range.accounts < 1)
     throw new Error("Accounts must be a whole number, 1 or more");
   if (!Number.isInteger(range.addresses) || range.addresses < 1)
@@ -570,7 +598,7 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
   let lastYield = Date.now();
   for (let ti = 0; ti < templates.length; ti++) {
     const t = templates[ti];
-    const run: TemplateRun = { template: t, planned: templateKeyCount(t, range), scanned: 0 };
+    const run: TemplateRun = { template: t, planned: templateKeyCount(t, range), scanned: 0, source };
     result.runs.push(run);
     const prefixLength = hardenedPrefixLength(t);
     const aMax = hasVariable(t, "a") ? range.accounts : 1;
@@ -632,6 +660,55 @@ export function keyTemplate(result: ScanResult, k: number): PathTemplate {
   return result.runs[result.templateIndex[k]].template;
 }
 
+/** Where a key sits on its path, in words: "account 0, receiving, address 5". */
+export function keyPosition(result: ScanResult, k: number): string {
+  const t = keyTemplate(result, k);
+  const parts: string[] = [];
+  if (hasVariable(t, "a")) parts.push(`account ${result.account[k]}`);
+  if (hasVariable(t, "c")) parts.push(result.chain[k] === 0 ? "receiving" : "change");
+  if (hasVariable(t, "i")) parts.push(`address ${result.index[k]}`);
+  return parts.join(", ");
+}
+
+/** The wallet a key belongs to, when several wallets were scanned together. */
+export function keySource(result: ScanResult, k: number): string | undefined {
+  return result.runs[result.templateIndex[k]].source;
+}
+
+/** Joins the results of scanning several wallets with the same templates and range into one. */
+export function mergeResults(results: ScanResult[]): ScanResult {
+  if (results.length === 1) return results[0];
+  const count = results.reduce((sum, r) => sum + r.count, 0);
+  const merged: ScanResult = {
+    range: { ...results[0].range },
+    runs: [],
+    count,
+    deviceCalls: results.reduce((sum, r) => sum + r.deviceCalls, 0),
+    templateIndex: new Uint16Array(count),
+    account: new Uint32Array(count),
+    chain: new Uint8Array(count),
+    index: new Uint32Array(count),
+    keyHash: new Uint8Array(count * 20),
+    ethHash: new Uint8Array(count * 20),
+    xOnly: new Uint8Array(count * 32),
+  };
+  let offset = 0;
+  for (const r of results) {
+    const firstRun = merged.runs.length;
+    merged.runs.push(...r.runs);
+    for (let k = 0; k < r.count; k++) merged.templateIndex[offset + k] = r.templateIndex[k] + firstRun;
+    merged.account.set(r.account.subarray(0, r.count), offset);
+    merged.chain.set(r.chain.subarray(0, r.count), offset);
+    merged.index.set(r.index.subarray(0, r.count), offset);
+    merged.keyHash.set(r.keyHash.subarray(0, r.count * 20), offset * 20);
+    merged.ethHash.set(r.ethHash.subarray(0, r.count * 20), offset * 20);
+    merged.xOnly.set(r.xOnly.subarray(0, r.count * 32), offset * 32);
+    offset += r.count;
+  }
+  if (merged.runs.length > 0xffff) throw new Error("Too many path patterns");
+  return merged;
+}
+
 export function keyPath(result: ScanResult, k: number): number[] {
   return concretePath(keyTemplate(result, k), result.account[k], result.chain[k], result.index[k]);
 }
@@ -676,21 +753,41 @@ export const CSV_HEADER_STANDARD = "coin,derivation,path,address_type,address";
 export const CSV_HEADER_ALL =
   "derivation,path,usual_address_type,bitcoin_legacy,bitcoin_segwit,bitcoin_native_segwit,bitcoin_taproot,ethereum,tron";
 
+function hasSources(result: ScanResult): boolean {
+  return result.runs.some((r) => r.source !== undefined);
+}
+
+/** The header line for a download; a leading wallet column is added when several wallets were scanned. */
+export function csvHeader(result: ScanResult, allFormats: boolean): string {
+  return (hasSources(result) ? "wallet," : "") + (allFormats ? CSV_HEADER_ALL : CSV_HEADER_STANDARD);
+}
+
+function csvLine(result: ScanResult, k: number, cells: string[]): string {
+  return (hasSources(result) ? [keySource(result, k) || ""].concat(cells) : cells).map(csvCell).join(",");
+}
+
 /** One line listing the address normally used on this key's path. */
 export function csvRowStandard(result: ScanResult, k: number): string {
   const t = keyTemplate(result, k);
-  return [t.group, t.label, pathToString(keyPath(result, k)), FORMAT_NAME[t.format], keyAddress(result, k, t.format)]
-    .map(csvCell)
-    .join(",");
+  return csvLine(result, k, [
+    t.group,
+    t.label,
+    pathToString(keyPath(result, k)),
+    FORMAT_NAME[t.format],
+    keyAddress(result, k, t.format),
+  ]);
 }
 
 /** One line listing this key in all six address formats. */
 export function csvRowAll(result: ScanResult, k: number): string {
   const t = keyTemplate(result, k);
-  return [t.label, pathToString(keyPath(result, k)), FORMAT_NAME[t.format]]
-    .concat(ADDRESS_FORMATS.map((f) => keyAddress(result, k, f)))
-    .map(csvCell)
-    .join(",");
+  return csvLine(
+    result,
+    k,
+    [t.label, pathToString(keyPath(result, k)), FORMAT_NAME[t.format]].concat(
+      ADDRESS_FORMATS.map((f) => keyAddress(result, k, f))
+    )
+  );
 }
 
 /*

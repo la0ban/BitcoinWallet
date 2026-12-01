@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      The browser enforces this policy: the page may load only its own files and may not connect to any other site.
+      (ws://localhost is the development server's own reload channel.) Nothing typed here can be sent anywhere by
+      this page.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Recovery phrase to public keys (offline)</title>
+    <style>
+      :root {
+        --gold: #f7931a;
+        --dark: #1a1a1a;
+        --gray: #2d2d2d;
+        --ok: #2ecc71;
+        --bad: #e74c3c;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      body {
+        margin: 0;
+        background: #000;
+        color: #fff;
+        font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 17px;
+        line-height: 1.55;
+      }
+
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 2em 1.2em 5em;
+      }
+
+      h1 {
+        color: var(--gold);
+        font-weight: 400;
+        font-size: 2em;
+        margin: 0 0 0.4em;
+      }
+
+      h2 {
+        color: var(--gold);
+        font-weight: 400;
+        font-size: 1.35em;
+        margin: 0 0 0.7em;
+      }
+
+      a {
+        color: var(--gold);
+      }
+
+      .card {
+        background: var(--dark);
+        border: 2px solid var(--gold);
+        border-radius: 8px;
+        padding: 1.5em;
+        margin: 1.5em 0;
+      }
+
+      .card.warning {
+        border-color: var(--bad);
+      }
+
+      label {
+        display: block;
+        font-weight: 600;
+        margin: 1em 0 0.4em;
+      }
+
+      label.check {
+        font-weight: 400;
+        display: flex;
+        gap: 0.6em;
+        align-items: flex-start;
+      }
+
+      textarea,
+      input[type="password"],
+      input[type="text"],
+      input[type="number"] {
+        width: 100%;
+        background: var(--gray);
+        color: #fff;
+        border: 1px solid var(--gold);
+        border-radius: 4px;
+        padding: 0.7em;
+        font-size: 1em;
+        font-family: "Courier New", Courier, monospace;
+      }
+
+      input[type="number"] {
+        width: 9em;
+      }
+
+      textarea:disabled,
+      input:disabled {
+        opacity: 0.45;
+      }
+
+      button {
+        background: var(--gold);
+        color: #000;
+        border: 2px solid var(--gold);
+        border-radius: 4px;
+        font-size: 1em;
+        font-weight: 700;
+        padding: 0.8em 1.6em;
+        cursor: pointer;
+      }
+
+      button.secondary {
+        background: transparent;
+        color: var(--gold);
+      }
+
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .status {
+        margin-top: 0.8em;
+        padding: 0.6em 0.9em;
+        border-left: 4px solid var(--gray);
+        background: var(--gray);
+        border-radius: 4px;
+      }
+
+      .status.ok {
+        border-left-color: var(--ok);
+      }
+
+      .status.bad {
+        border-left-color: var(--bad);
+      }
+
+      .status:empty {
+        display: none;
+      }
+
+      .hint {
+        opacity: 0.8;
+        font-size: 0.93em;
+      }
+
+      .mono {
+        font-family: "Courier New", Courier, monospace;
+        word-break: break-all;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92em;
+        margin: 0.5em 0 1.2em;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.4em 0.6em;
+        border-bottom: 1px solid var(--gray);
+        vertical-align: top;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Recovery phrase to public-keys file</h1>
+      <p>
+        This page turns a recovery phrase into a file of <strong>public keys</strong>. Public keys can list a wallet's
+        addresses and balances; they cannot sign or move funds. The Address Finder then works from that file, so the
+        phrase itself never has to be typed anywhere that is online.
+      </p>
+
+      <div class="card warning" id="blocked" hidden>
+        <h2>This page only runs on your own computer</h2>
+        <p>
+          It is being served from a website, not from this computer, so it will not accept a recovery phrase. Never
+          type a recovery phrase into a website. Run the project locally and open this page from
+          <span class="mono">http://localhost</span>.
+        </p>
+      </div>
+
+      <div id="steps">
+        <div class="card">
+          <h2>1. Disconnect from the internet</h2>
+          <p>
+            Turn off Wi-Fi and unplug any network cable now. The page will not accept the phrase while the computer is
+            connected. It is also locked by the browser so that it cannot contact any website, but being offline
+            protects against everything else on the computer as well.
+          </p>
+          <p class="hint">
+            For extra safety, open this page in a private (incognito) window: browser extensions are switched off
+            there, and nothing typed is kept when the window closes.
+          </p>
+          <div id="net-status" class="status"></div>
+          <label class="check" id="override-row" hidden>
+            <input type="checkbox" id="override" />
+            <span>
+              This computer really is offline, and the box above is wrong. (That happens with VPN software and virtual
+              network adapters.)
+            </span>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>2. Enter the phrase</h2>
+          <label for="words">Recovery phrase (12, 15, 18, 21 or 24 words)</label>
+          <textarea id="words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" disabled></textarea>
+          <div id="words-status" class="status"></div>
+
+          <label for="password">Password, if the phrase came with one. Leave empty if not.</label>
+          <input id="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" disabled />
+          <label class="check"><input type="checkbox" id="show-password" /><span>Show the password</span></label>
+          <p class="hint">
+            Capitals, spaces and symbols all matter. A password kept with a phrase is sometimes part of the wallet and
+            sometimes only an app's unlock code that plays no part in the addresses. With a password entered, the
+            file therefore holds two wallets: the words alone, and the words with the password. The finder checks both.
+          </p>
+
+          <label for="accounts">Accounts to prepare</label>
+          <input id="accounts" type="number" value="50" min="1" max="1000" step="1" />
+          <p class="hint">
+            The finder can scan up to this many accounts from the file. 50 is far more than wallets normally use.
+          </p>
+        </div>
+
+        <div class="card">
+          <h2>3. Make the file</h2>
+          <button id="make" disabled>Make the public-keys file</button>
+          <div id="make-status" class="status"></div>
+
+          <div id="result" hidden>
+            <p>
+              The phrase and password have been cleared from this page. Check that this is the wallet you expect: these
+              are its first addresses.
+            </p>
+            <div id="preview"></div>
+            <button id="save-again" class="secondary">Save the file again</button>
+            <p><strong>Next:</strong></p>
+            <ol>
+              <li>Close this tab.</li>
+              <li>Reconnect to the internet.</li>
+              <li>
+                Open the <a href="./index.html">Address Finder</a>, choose the saved file under step 1, and scan.
+              </li>
+            </ol>
+            <p class="hint">
+              The file holds no phrase, no password and no private key. It is still private: anyone who has it can see
+              every address and balance of the wallet. Delete it when you are done.
+            </p>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./phrase.ts"></script>
+  </body>
+</html>

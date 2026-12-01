@@ -580,6 +580,26 @@
         min-width: 22em;
       }
 
+      .finder-amount {
+        text-align: right !important;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .finder-table td.finder-notes {
+        white-space: normal;
+        min-width: 16em;
+      }
+
+      .finder-row-alarm td {
+        background-color: rgba(231, 76, 60, 0.18);
+      }
+
+      #finder-file {
+        display: block;
+        margin: 0.5em 0;
+        color: var(--keepkey-white);
+      }
+
       .finder-pager {
         display: flex;
         gap: 1em;
@@ -1375,8 +1395,8 @@
 
       <div class="finder-container">
         <div class="kyc-step">
-          <h3>1. Connect your KeepKey</h3>
-          <p>Plug in the KeepKey and close any other KeepKey app. This page reads public keys only: it cannot move funds and never sees your recovery phrase. Addresses are worked out in this browser and are not sent anywhere.</p>
+          <h3>1. Choose the wallet</h3>
+          <p><strong>A KeepKey.</strong> Plug it in and close any other KeepKey app. This page reads public keys only: it cannot move funds and never sees a recovery phrase. Addresses are worked out in this browser.</p>
           <div class="device-buttons">
             <button id="finder-pair" class="button">Pair KeepKey</button>
           </div>
@@ -1385,6 +1405,9 @@
             <span id="finder-status-text">Not connected</span>
           </div>
           <div id="finder-device-note" class="finder-note" style="display: none;"></div>
+          <p style="margin-top: 1.5em;"><strong>Or a recovery phrase.</strong> Never type a recovery phrase on this page. Open the <a href="./phrase.html" target="_blank" rel="noopener">offline recovery-phrase page</a>, which turns the phrase into a file of public keys that cannot move funds, then load that file here.</p>
+          <input type="file" id="finder-file" accept=".json,application/json" />
+          <div id="finder-file-status"></div>
         </div>
 
         <div class="kyc-step">
@@ -1435,6 +1458,26 @@
             <h3>Result</h3>
             <div id="finder-verdicts"></div>
             <button id="finder-recheck" class="button-outline" style="margin: 0;">Check the addresses in step 2 again (no new scan)</button>
+          </div>
+
+          <div class="kyc-step">
+            <h3>Balances</h3>
+            <p>Lists what the scanned addresses hold, highest value first: USDT and TRX on Tron, Bitcoin, and USDT and ETH on Ethereum.</p>
+            <p>This needs the internet, and it sends the addresses to public blockchain services: Tron addresses to PublicNode (or TronGrid), Ethereum addresses to PublicNode (or LlamaRPC), Bitcoin addresses to Blockstream and mempool.space. Those services see the addresses and your internet address. Prices come from CoinGecko, which is sent no addresses. Nothing is sent until you click the button.</p>
+            <div class="finder-controls">
+              <label>Which addresses
+                <select id="finder-balances-scope">
+                  <option value="standard" selected>Standard paths (recommended)</option>
+                  <option value="everything">Every scanned path, including unusual and wrong-chain ones (slower)</option>
+                  <option value="exhaustive">Every scanned path, and every Bitcoin address without stopping at unused ones (slowest)</option>
+                </select>
+              </label>
+            </div>
+            <div id="finder-balances-plan" style="margin-bottom: 1em;"></div>
+            <button id="finder-balances-run" class="button" style="margin: 0;">Look up balances</button>
+            <button id="finder-balances-cancel" class="button-outline" style="display: none; margin: 0;">Cancel</button>
+            <div id="finder-balances-progress" class="finder-note" style="display: none;"></div>
+            <div id="finder-balances-result" style="margin-top: 1em;"></div>
           </div>
 
           <div class="kyc-step">
@@ -1842,7 +1885,6 @@
       </div>
     </div>
 
-    <script src="https://unpkg.com/debug@4.0.1/dist/debug.js"></script>
     <script type="module" src="./index.ts"></script>
   </body>
 </html>

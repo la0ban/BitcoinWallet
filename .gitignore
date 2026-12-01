@@ -24,8 +24,11 @@
 !/docs/**
 !/examples/
 !/examples/sandbox/
+!/examples/sandbox/addressBalances.ts
+!/examples/sandbox/addressBalances.test.ts
 !/examples/sandbox/addressFinder.ts
 !/examples/sandbox/addressFinder.test.ts
+!/examples/sandbox/addressFinderBalancesUI.ts
 !/examples/sandbox/addressFinderUI.ts
 !/examples/sandbox/blockchainTools.ts
 !/examples/sandbox/chains.ts
@@ -36,6 +39,10 @@
 !/examples/sandbox/json/
 !/examples/sandbox/json/**
 !/examples/sandbox/package.json
+!/examples/sandbox/phrase.html
+!/examples/sandbox/phrase.ts
+!/examples/sandbox/phraseKeys.ts
+!/examples/sandbox/phraseKeys.test.ts
 !/examples/sandbox/tsconfig.json
 !/integration/
 !/integration/jest.config.js

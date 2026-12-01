@@ -1,18 +1,36 @@
 /**
  * Address Finder screen: connects the page to the engine in addressFinder.ts.
  *
- * Everything shown here is computed in the browser from public keys read from the device. This file makes no
- * network requests.
+ * The addresses shown here are computed in the browser, from public keys read from a KeepKey or from a public-keys
+ * file. This file makes no network requests; balance lookups live in addressFinderBalancesUI.ts.
  */
 import $ from "jquery";
 
 import * as finder from "./addressFinder";
+import { createBalancesPanel } from "./addressFinderBalancesUI";
+import * as phrase from "./phraseKeys";
 
 export interface FinderHost {
   /** The wallet the sandbox is currently paired with, if any. */
   getWallet(): any;
   /** Opens the browser's USB device picker and pairs a KeepKey. */
   pairKeepKey(): Promise<any>;
+}
+
+export interface AddressFinder {
+  /** Re-reads the paired device; call when the screen is shown. */
+  refresh(): Promise<void>;
+  /** True while a scan is reading public keys from the device. */
+  isScanning(): boolean;
+}
+
+/** One wallet to scan: a paired device, or one wallet of a public-keys file. */
+interface Source {
+  /** Shown next to results. Absent for a device. */
+  label?: string;
+  keys: finder.PublicKeySource;
+  /** Present only for a device, which can be asked for its own addresses. */
+  device?: any;
 }
 
 const PAGE_SIZE = 100;
@@ -45,43 +63,27 @@ function friendlyError(e: unknown): string {
   return finder.describeError(e);
 }
 
-/** Where a key sits on its path, in words. */
-function position(result: finder.ScanResult, k: number): string {
-  const t = finder.keyTemplate(result, k);
-  const has = (v: string) => t.pattern.split("/").some((part) => part.replace("'", "") === v);
-  const parts: string[] = [];
-  if (has("a")) parts.push(`account ${result.account[k]}`);
-  if (has("c")) parts.push(result.chain[k] === 0 ? "receiving" : "change");
-  if (has("i")) parts.push(`address ${result.index[k]}`);
-  return parts.join(", ");
-}
-
 /** "Bitcoin Legacy (1…)" without the example in brackets, for table cells. */
 function shortFormat(format: finder.AddressFormat): string {
   return finder.FORMAT_LABEL[format].replace(/ \(.*\)$/, "");
 }
 
-function verdictHeadline(found: number, searchable: number): string {
+function verdictHeadline(found: number, searchable: number, owner: string, where: string): string {
   if (searchable === 0) return "None of the entries could be checked.";
   if (searchable === 1) {
-    return found ? "This address belongs to this KeepKey." : "This address was not found on this KeepKey.";
+    return found ? `This address belongs to ${owner}.` : `This address was not found ${where}.`;
   }
-  if (found === searchable) return `All ${searchable} addresses belong to this KeepKey.`;
-  if (found === 0) return `None of the ${searchable} addresses were found on this KeepKey.`;
-  return `${found} of ${searchable} addresses belong to this KeepKey.`;
-}
-
-export interface AddressFinder {
-  /** Re-reads the paired device; call when the screen is shown. */
-  refresh(): Promise<void>;
-  /** True while a scan is reading public keys from the device. */
-  isScanning(): boolean;
+  if (found === searchable) return `All ${searchable} addresses belong to ${owner}.`;
+  if (found === 0) return `None of the ${searchable} addresses were found ${where}.`;
+  return `${found} of ${searchable} addresses belong to ${owner}.`;
 }
 
 export function initAddressFinder(host: FinderHost): AddressFinder {
   const $status = $("#finder-status-text");
   const $indicator = $("#finder-status-indicator");
   const $deviceNote = $("#finder-device-note");
+  const $fileInput = $("#finder-file");
+  const $fileStatus = $("#finder-file-status");
   const $targets = $("#finder-targets");
   const $targetFeedback = $("#finder-targets-feedback");
   const $accounts = $("#finder-accounts");
@@ -108,6 +110,12 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
   let checks: finder.CrossCheck[] = [];
   /** The device's reported settings, read when the screen is shown or a device is paired. */
   let features: any;
+  /** A loaded public-keys file. While one is loaded, scans use it and not the device. */
+  let file: phrase.PublicKeysFile | undefined;
+  let fileName = "";
+  /** What `result` was scanned from. */
+  let scannedDevice: any;
+  let scannedWallets: string[] = [];
   /** Passphrase setting of the device when `result` was scanned. */
   let scannedWithPassphrase: boolean | undefined;
   let busy = false;
@@ -116,6 +124,8 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
   /** Keys shown by the current list filter, and the page being shown. */
   let visible = new Uint32Array(0);
   let page = 0;
+
+  const balancesPanel = createBalancesPanel();
 
   function showError(message: string): void {
     $error.text(message).toggle(!!message);
@@ -128,7 +138,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       "disabled",
       value
     );
-    $settings.prop("disabled", value);
+    $settings.add($fileInput).prop("disabled", value);
     $cancel.toggle(withProgress);
     $progress.toggle(withProgress);
   }
@@ -138,8 +148,30 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     $progressText.text(text);
   }
 
+  /** How results name the wallet they came from. */
+  function ownerName(): string {
+    if (scannedDevice) return "this KeepKey";
+    return scannedWallets.length > 1 ? "the wallets in this file" : "this wallet";
+  }
+
+  /** The wallet's name, when there is more than one to tell apart. */
+  function walletOf(scanned: finder.ScanResult, k: number): string {
+    return scannedWallets.length > 1 ? finder.keySource(scanned, k) || "" : "";
+  }
+
+  function clearResults(): void {
+    result = undefined;
+    checks = [];
+    visible = new Uint32Array(0);
+    $results.hide();
+    $verdicts.empty();
+    $coverage.empty();
+    $tableBody.empty();
+    balancesPanel.clear();
+  }
+
   /*
-   * ── Step 1: the device ──────────────────────────────────────────────────────────────────────────────────────────
+   * ── Step 1: the wallet ──────────────────────────────────────────────────────────────────────────────────────────
    */
 
   async function refresh(): Promise<void> {
@@ -241,10 +273,17 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     if (!Number.isInteger(addresses) || addresses < 1) {
       problems.push("Addresses per account must be a whole number, 1 or more.");
     }
+    if (file && accounts > file.accounts) {
+      problems.push(
+        `The public-keys file was prepared for ${plural(file.accounts, "account")}. Lower Accounts to ${
+          file.accounts
+        } or less, or make a new file on the recovery-phrase page.`
+      );
+    }
     if (problems.length) return { templates, problems };
 
     const range = { accounts, addresses };
-    const keys = finder.countKeys(templates, range);
+    const keys = finder.countKeys(templates, range) * (file ? file.wallets.length : 1);
     if (keys > finder.MAX_KEYS) {
       problems.push(
         `That is ${count(keys)} keys, more than the ${count(
@@ -262,7 +301,9 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     for (const problem of problems) $plan.append(el("div", "finder-bad", problem));
     if (!range) return;
     const plan = finder.planScan(templates, range);
-    const seconds = plan.keys / 2500 + plan.deviceCalls * 0.1;
+    const wallets = file ? file.wallets.length : 1;
+    const keys = plan.keys * wallets;
+    const seconds = keys / 2500 + (file ? 0 : plan.deviceCalls * 0.1);
     $plan.append(
       el(
         "div",
@@ -271,14 +312,69 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
           range.addresses,
           "address",
           "addresses"
-        )} in each, on ${plural(templates.length, "path pattern")}: ${count(
-          plan.keys
-        )} keys, checked in six address formats (${count(plan.keys * 6)} addresses). The KeepKey answers ${plural(
-          plan.deviceCalls,
-          "request"
-        )}; expect ${duration(seconds)}.`
+        )} in each, on ${plural(templates.length, "path pattern")}${
+          wallets > 1 ? `, for each of the ${wallets} wallets in the file` : ""
+        }: ${count(keys)} keys, checked in six address formats (${count(keys * 6)} addresses). ${
+          file ? "No device is needed" : `The KeepKey answers ${plural(plan.deviceCalls, "request")}`
+        }; expect ${duration(seconds)}.`
       )
     );
+  }
+
+  function renderFileStatus(problem?: string): void {
+    $fileStatus.empty();
+    if (problem) {
+      $fileStatus.append(el("div", "finder-bad", problem));
+      return;
+    }
+    if (!file) return;
+    const wallets = file.wallets.map((w) => w.label).join(", ");
+    $fileStatus.append(
+      el(
+        "div",
+        "finder-ok",
+        `Loaded ${fileName}: ${plural(file.wallets.length, "wallet")} (${wallets}), prepared for ${plural(
+          file.accounts,
+          "account"
+        )}. Scans will use this file, not a KeepKey.`
+      )
+    );
+    const remove = el("button", "button-outline", "Remove the file").css("margin", "0.8em 0 0 0");
+    remove.on("click", () => {
+      if (busy) return;
+      file = undefined;
+      fileName = "";
+      $fileInput.val("");
+      clearResults();
+      renderFileStatus();
+      renderPlan();
+    });
+    $fileStatus.append(remove);
+  }
+
+  async function loadFile(input: HTMLInputElement): Promise<void> {
+    const chosen = input.files && input.files[0];
+    if (!chosen || busy) return;
+    showError("");
+    clearResults();
+    try {
+      file = phrase.parsePublicKeysFile(await chosen.text());
+      fileName = chosen.name;
+      renderFileStatus();
+    } catch (e) {
+      file = undefined;
+      fileName = "";
+      renderFileStatus(finder.describeError(e));
+    }
+    renderPlan();
+  }
+
+  /** The wallets a scan would read right now, or a sentence saying what is missing. */
+  function currentSources(): Source[] | string {
+    if (file) return file.wallets.map((w) => ({ label: w.label, keys: phrase.fileKeySource(w) }));
+    const wallet = host.getWallet();
+    if (!wallet) return "Connect your KeepKey or load a public-keys file first (step 1).";
+    return [{ keys: wallet, device: wallet }];
   }
 
   /*
@@ -297,12 +393,13 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       const k = visible[n];
       const t = finder.keyTemplate(scanned, k);
       const format = chosenFormat === "usual" ? t.format : (chosenFormat as finder.AddressFormat);
+      const wallet = walletOf(scanned, k);
       $tableBody.append(
         el("tr").append(
           el("td", undefined, count(n + 1)),
           el("td").append(
             el("div", "finder-address", finder.pathToString(finder.keyPath(scanned, k))),
-            el("div", "finder-position", position(scanned, k))
+            el("div", "finder-position", (wallet ? `${wallet}: ` : "") + finder.keyPosition(scanned, k))
           ),
           el("td", "finder-address", finder.keyAddress(scanned, k, format)),
           el("td", undefined, shortFormat(format))
@@ -347,7 +444,13 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     option("standard:ethereum", "Ethereum (ETH and USDT): standard paths");
     if (result.runs.some((r) => !r.template.standard)) option("unusual", "Unusual, legacy and wrong-chain paths");
     option("everything", "Every key that was scanned");
-    result.runs.forEach((run, n) => option(`pattern:${n}`, `${run.template.pattern}  ${run.template.label}`));
+    const several = scannedWallets.length > 1;
+    result.runs.forEach((run, n) =>
+      option(
+        `pattern:${n}`,
+        `${several && run.source ? `${run.source}: ` : ""}${run.template.pattern}  ${run.template.label}`
+      )
+    );
     if (previous && $view.find(`option[value="${previous}"]`).length) $view.val(previous);
   }
 
@@ -358,39 +461,52 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
   function renderCoverage(): void {
     if (!result) return;
     const scanned = result;
+    const several = scannedWallets.length > 1;
     $coverage.empty();
 
-    const disagreements = checks.filter((c) => c.status === "DISAGREE");
-    const agreed = checks.filter((c) => c.status === "agree");
-    const unavailable = checks.filter((c) => c.status === "unavailable");
-    if (disagreements.length) {
-      const alarm = el("div", "finder-error");
-      alarm.append(
+    if (scannedDevice) {
+      const disagreements = checks.filter((c) => c.status === "DISAGREE");
+      const agreed = checks.filter((c) => c.status === "agree");
+      const unavailable = checks.filter((c) => c.status === "unavailable");
+      if (disagreements.length) {
+        const alarm = el("div", "finder-error");
+        alarm.append(
+          el(
+            "div",
+            "finder-verdict-title",
+            "WARNING: the KeepKey reports different addresses than this page computed. Do not rely on this list."
+          )
+        );
+        for (const c of disagreements) {
+          alarm.append(el("div", "finder-address", `${c.path}: computed ${c.computed}, KeepKey says ${c.device}`));
+        }
+        $coverage.append(alarm);
+      }
+      let checkText = `Checked against the device: the KeepKey itself was asked for ${plural(
+        checks.length,
+        "address",
+        "addresses"
+      )}, the first and the last of each standard path. ${count(agreed.length)} agree with the computed list`;
+      if (disagreements.length) checkText += `, ${count(disagreements.length)} DISAGREE`;
+      checkText += unavailable.length ? `, and ${count(unavailable.length)} it could not answer:` : ".";
+      $coverage.append(el("p", undefined, checkText));
+      if (unavailable.length) {
+        const list = el("ul");
+        for (const c of unavailable) {
+          list.append(el("li", undefined, `${c.path}, ${finder.FORMAT_LABEL[c.format]}: ${c.detail || "no answer"}`));
+        }
+        $coverage.append(list);
+      }
+    } else {
+      $coverage.append(
         el(
-          "div",
-          "finder-verdict-title",
-          "WARNING: the KeepKey reports different addresses than this page computed. Do not rely on this list."
+          "p",
+          undefined,
+          `Computed from the public-keys file ${fileName}. It holds ${
+            several ? `${scannedWallets.length} wallets (${scannedWallets.join(", ")})` : "one wallet"
+          }. No device was involved.`
         )
       );
-      for (const c of disagreements) {
-        alarm.append(el("div", "finder-address", `${c.path}: computed ${c.computed}, KeepKey says ${c.device}`));
-      }
-      $coverage.append(alarm);
-    }
-    let checkText = `Checked against the device: the KeepKey itself was asked for ${plural(
-      checks.length,
-      "address",
-      "addresses"
-    )}, the first and the last of each standard path. ${count(agreed.length)} agree with the computed list`;
-    if (disagreements.length) checkText += `, ${count(disagreements.length)} DISAGREE`;
-    checkText += unavailable.length ? `, and ${count(unavailable.length)} it could not answer:` : ".";
-    $coverage.append(el("p", undefined, checkText));
-    if (unavailable.length) {
-      const list = el("ul");
-      for (const c of unavailable) {
-        list.append(el("li", undefined, `${c.path}, ${finder.FORMAT_LABEL[c.format]}: ${c.detail || "no answer"}`));
-      }
-      $coverage.append(list);
     }
 
     const failed = scanned.runs.filter((r) => r.error);
@@ -400,45 +516,64 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       scanned.range.addresses,
       "address",
       "addresses"
-    )} in each, receiving and change, on ${plural(scanned.runs.length - failed.length, "path pattern")}.`;
-    if (scannedWithPassphrase === true) {
+    )} in each, receiving and change, on ${plural(
+      new Set(scanned.runs.filter((r) => !r.error).map((r) => r.template.pattern)).size,
+      "path pattern"
+    )}${several ? `, in each of the ${scannedWallets.length} wallets` : ""}.`;
+    if (scannedDevice && scannedWithPassphrase === true) {
       coveredText += " Passphrase protection was ON: this is the wallet for the passphrase typed for this scan.";
-    } else if (scannedWithPassphrase === false) {
+    } else if (scannedDevice && scannedWithPassphrase === false) {
       coveredText += " Passphrase protection was OFF: this is the wallet without a passphrase.";
     }
     $coverage.append(el("p", undefined, coveredText));
     if (failed.length) {
       const warn = el("div", "finder-error");
       warn.append(
-        el("div", undefined, `The KeepKey refused ${plural(failed.length, "path pattern")}, so they are NOT covered:`)
+        el(
+          "div",
+          undefined,
+          scannedDevice
+            ? `The KeepKey refused ${plural(failed.length, "path pattern")}, so they are NOT covered:`
+            : `${plural(failed.length, "path pattern")} could not be read in full, so they are NOT fully covered:`
+        )
       );
-      for (const run of failed) warn.append(el("div", "finder-address", `${run.template.pattern}: ${run.error}`));
+      for (const run of failed) {
+        warn.append(
+          el(
+            "div",
+            "finder-address",
+            `${several && run.source ? `${run.source}: ` : ""}${run.template.pattern}: ${run.error} (${count(
+              run.scanned
+            )} of ${count(run.planned)} keys read)`
+          )
+        );
+      }
       $coverage.append(warn);
     }
 
     const details = el("details");
     details.append(el("summary", undefined, "Path patterns that were scanned"));
     const table = el("table", "finder-table");
-    table.append(
-      el("thead").append(
-        el("tr").append(
-          el("th", undefined, "Pattern"),
-          el("th", undefined, "Used by"),
-          el("th", undefined, "Keys"),
-          el("th", undefined, "Status")
-        )
-      )
+    const heading = el("tr");
+    if (several) heading.append(el("th", undefined, "Wallet"));
+    heading.append(
+      el("th", undefined, "Pattern"),
+      el("th", undefined, "Used by"),
+      el("th", undefined, "Keys"),
+      el("th", undefined, "Status")
     );
+    table.append(el("thead").append(heading));
     const body = el("tbody");
     for (const run of scanned.runs) {
-      body.append(
-        el("tr").append(
-          el("td", "finder-address", run.template.pattern),
-          el("td", undefined, run.template.label + (run.template.standard ? "" : " (unusual)")),
-          el("td", undefined, count(run.scanned)),
-          el("td", undefined, run.error ? `Refused: ${run.error}` : "Scanned")
-        )
+      const row = el("tr");
+      if (several) row.append(el("td", undefined, run.source || ""));
+      row.append(
+        el("td", "finder-address", run.template.pattern),
+        el("td", undefined, run.template.label + (run.template.standard ? "" : " (unusual)")),
+        el("td", undefined, count(run.scanned)),
+        el("td", undefined, run.error ? `${scannedDevice ? "Refused" : "Incomplete"}: ${run.error}` : "Scanned")
       );
+      body.append(row);
     }
     table.append(body);
     details.append(el("div", "finder-table-wrap").append(table));
@@ -452,10 +587,16 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     $coverage.append(details);
 
     const limits = el("div", "finder-note");
-    limits.append(el("div", undefined, "What no scan of this device can cover:"));
+    limits.append(el("div", undefined, "What no scan can cover:"));
     limits.append(
       el("ul").append(
-        el("li", undefined, "wallets behind a passphrase other than the one in use during the scan;"),
+        el(
+          "li",
+          undefined,
+          scannedDevice
+            ? "wallets behind a passphrase other than the one in use during the scan;"
+            : "wallets behind a passphrase other than the password typed when the file was made;"
+        ),
         el(
           "li",
           undefined,
@@ -478,12 +619,14 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
   function foundCard(scanned: finder.ScanResult, match: finder.Match): JQuery<HTMLElement> {
     const t = finder.keyTemplate(scanned, match.key);
     const path = finder.keyPath(scanned, match.key);
+    const wallet = walletOf(scanned, match.key);
     const card = el("div", "finder-verdict found");
-    card.append(el("div", "finder-verdict-title", "FOUND: belongs to this KeepKey"));
+    card.append(el("div", "finder-verdict-title", `FOUND: belongs to ${wallet ? "this wallet" : ownerName()}`));
     card.append(el("div", "finder-address", match.target.input));
     card.append(el("div", undefined, match.target.description));
+    if (wallet) card.append(el("div", undefined, `Wallet: ${wallet}.`));
     card.append(
-      el("div", undefined, `Path ${finder.pathToString(path)} (${position(scanned, match.key)}). ${t.label}.`)
+      el("div", undefined, `Path ${finder.pathToString(path)} (${finder.keyPosition(scanned, match.key)}). ${t.label}.`)
     );
     if (match.format && match.format !== t.format) {
       card.append(
@@ -492,7 +635,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
           "finder-warning",
           `Unusual: the usual format on this path is ${finder.FORMAT_LABEL[t.format]}, and this address is the ${
             finder.FORMAT_LABEL[match.format]
-          } form of the same key. Ordinary wallet apps will not show it, although the KeepKey holds its key.`
+          } form of the same key. Ordinary wallet apps will not show it, although the wallet holds its key.`
         )
       );
     } else if (!match.format) {
@@ -500,7 +643,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
         el(
           "div",
           "finder-warning",
-          "This is another blockchain's address for a key this KeepKey holds. The Bitcoin, Ethereum and Tron forms of the same key are in the list below."
+          "This is another blockchain's address for a key this wallet holds. The Bitcoin, Ethereum and Tron forms of the same key are in the list below."
         )
       );
     } else if (!t.standard) {
@@ -515,7 +658,8 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     if (match.target.warning) card.append(el("div", "finder-warning", match.target.warning));
 
     const format = match.format;
-    if (format) {
+    const device = scannedDevice;
+    if (format && device) {
       const outcome = el("div", "finder-confirm");
       const button = el("button", "button-outline", "Show this address on the KeepKey's screen").css(
         "margin",
@@ -527,7 +671,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
           "Look at the KeepKey: it is displaying the address. Compare it with the one above, then press its button."
         );
         try {
-          const shown = await finder.deviceAddress(host.getWallet(), path, format, true);
+          const shown = await finder.deviceAddress(device, path, format, true);
           outcome.text(
             finder.sameAddress(shown, finder.keyAddress(scanned, match.key, format), format)
               ? `Confirmed by the KeepKey: it displayed ${shown}.`
@@ -565,7 +709,18 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
 
     const searchable = targets.filter((t) => t.searchable);
     const found = searchable.filter((t) => matches.some((m) => m.target === t));
-    $verdicts.append(el("div", "finder-headline", verdictHeadline(found.length, searchable.length)));
+    $verdicts.append(
+      el(
+        "div",
+        "finder-headline",
+        verdictHeadline(
+          found.length,
+          searchable.length,
+          ownerName(),
+          scannedDevice ? "on this KeepKey" : `in ${ownerName()}`
+        )
+      )
+    );
 
     for (const target of targets) {
       const mine = matches.filter((m) => m.target === target);
@@ -590,6 +745,12 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     }
 
     if (found.length < searchable.length) {
+      let passphraseReason = "it belongs to a passphrase wallet (see the note in step 1);";
+      if (!scannedDevice) {
+        passphraseReason = "it belongs to the same phrase with a different password than the one typed for the file;";
+      } else if (scannedWithPassphrase) {
+        passphraseReason = "it belongs to a different passphrase than the one you typed for this scan;";
+      }
       const why = el("div", "finder-note");
       why.append(
         el(
@@ -601,13 +762,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       why.append(
         el("ul").append(
           el("li", undefined, "it sits further along: raise the accounts or addresses in step 3 and scan again;"),
-          el(
-            "li",
-            undefined,
-            scannedWithPassphrase
-              ? "it belongs to a different passphrase than the one you typed for this scan;"
-              : "it belongs to a passphrase wallet (see the note in step 1);"
-          ),
+          el("li", undefined, passphraseReason),
           el(
             "li",
             undefined,
@@ -626,7 +781,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     setBusy(true, false);
     try {
       // Built in pieces so that a large list never has to exist as one enormous string.
-      const pieces = [(kind === "standard" ? finder.CSV_HEADER_STANDARD : finder.CSV_HEADER_ALL) + "\r\n"];
+      const pieces = [finder.csvHeader(scanned, kind === "all") + "\r\n"];
       let lines: string[] = [];
       let lastPause = Date.now();
       for (let k = 0; k < scanned.count; k++) {
@@ -648,7 +803,9 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
       const link = document.createElement("a");
       link.href = url;
-      link.download = `keepkey-addresses-${kind === "standard" ? "standard" : "all-formats"}-${stamp}.csv`;
+      link.download = `${scannedDevice ? "keepkey" : "wallet"}-addresses-${
+        kind === "standard" ? "standard" : "all-formats"
+      }-${stamp}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -663,22 +820,12 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
    * ── Step 4: scanning ────────────────────────────────────────────────────────────────────────────────────────────
    */
 
-  function clearResults(): void {
-    result = undefined;
-    checks = [];
-    visible = new Uint32Array(0);
-    $results.hide();
-    $verdicts.empty();
-    $coverage.empty();
-    $tableBody.empty();
-  }
-
   async function runScan(): Promise<void> {
     if (busy) return;
     showError("");
-    const wallet = host.getWallet();
-    if (!wallet) {
-      showError("Connect your KeepKey first (step 1).");
+    const sources = currentSources();
+    if (typeof sources === "string") {
+      showError(sources);
       return;
     }
     const { templates, range, problems } = readSettings();
@@ -687,39 +834,62 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
       return;
     }
 
-    // Results on screen must always belong to the latest scan of the current device.
+    // Results on screen must always belong to the latest scan of the current wallet.
     clearResults();
     cancelRequested = false;
     setBusy(true);
-    setProgress(0, "Waiting for the KeepKey. If it asks for your PIN or passphrase, enter it.");
+    const device = sources[0].device;
+    setProgress(
+      0,
+      device ? "Waiting for the KeepKey. If it asks for your PIN or passphrase, enter it." : "Reading the public keys."
+    );
     const started = Date.now();
-    scanning = true;
+    const total = finder.countKeys(templates, range) * sources.length;
+    scanning = !!device;
     try {
-      const scanned = await finder.scan({
-        device: wallet,
-        templates,
-        range,
-        shouldCancel: () => cancelRequested,
-        onProgress: (p) => {
-          const elapsed = (Date.now() - started) / 1000;
-          const left = p.done > 0 ? (elapsed / p.done) * (p.total - p.done) : 0;
-          setProgress(
-            p.done / p.total,
-            `${count(p.done)} of ${count(p.total)} keys (${Math.floor((p.done / p.total) * 100)}%), ${duration(
-              left
-            )} left. Now on ${p.template.pattern}.`
-          );
-        },
-      });
-      setProgress(1, "Asking the KeepKey itself for a sample of addresses, to check the list against it.");
-      const crossChecks = await finder.crossCheck(wallet, scanned);
+      const parts: finder.ScanResult[] = [];
+      let before = 0;
+      for (const source of sources) {
+        const offset = before;
+        const part = await finder.scan({
+          device: source.keys,
+          templates,
+          range,
+          source: source.label,
+          shouldCancel: () => cancelRequested,
+          onProgress: (p) => {
+            const done = offset + p.done;
+            const elapsed = (Date.now() - started) / 1000;
+            // An estimate from the first moments is wild, so none is shown until there is something to go on.
+            const settled = elapsed > 3 && done > total / 200;
+            const left = settled
+              ? `${duration((elapsed / done) * (total - done))} left`
+              : "working out how long it will take";
+            const where = `${source.label && sources.length > 1 ? `${source.label}, ` : ""}${p.template.pattern}`;
+            setProgress(
+              done / total,
+              `${count(done)} of ${count(total)} keys (${Math.floor((done / total) * 100)}%), ${left}. Now on ${where}.`
+            );
+          },
+        });
+        parts.push(part);
+        before += finder.countKeys(templates, range);
+      }
+      let crossChecks: finder.CrossCheck[] = [];
+      if (device) {
+        setProgress(1, "Asking the KeepKey itself for a sample of addresses, to check the list against it.");
+        crossChecks = await finder.crossCheck(device, parts[0]);
+      }
       scanning = false;
-      result = scanned;
+      result = finder.mergeResults(parts);
       checks = crossChecks;
-      scannedWithPassphrase = features ? !!features.passphraseProtection : undefined;
+      scannedDevice = device;
+      scannedWallets = sources.map((s) => s.label || "");
+      scannedWithPassphrase = device && features ? !!features.passphraseProtection : undefined;
       renderCoverage();
       renderViewOptions();
       applyFilter();
+      balancesPanel.show(result, scannedWallets.length > 1);
       $results.show();
       await renderVerdicts();
       $results[0].scrollIntoView({ behavior: "smooth", block: "start" });
@@ -756,6 +926,10 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     await refresh();
   });
 
+  $fileInput.on("change", function () {
+    void loadFile(this as HTMLInputElement);
+  });
+
   $targets.on("input", renderTargetFeedback);
   $settings.on("input change", renderPlan);
 
@@ -768,7 +942,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
     e.preventDefault();
     cancelRequested = true;
     setProgress(0, "Cancelling.");
-    const wallet = host.getWallet();
+    const wallet = file ? undefined : host.getWallet();
     try {
       // Releases a request that is waiting on the device (a PIN prompt, for instance).
       if (wallet && typeof wallet.cancel === "function") await wallet.cancel();
