@@ -40,7 +40,14 @@ interface Faults {
 
 /** Fake Tron node, Ethereum node, Bitcoin explorers and price service behind one fetch function. */
 function fakeServices(
-  ledgers: { eth?: Ledger; tron?: Ledger; btc?: Record<string, [number, number, number]> },
+  ledgers: {
+    eth?: Ledger;
+    tron?: Ledger;
+    btc?: Record<string, [number, number, number]>;
+    /** Account hashes Tether has frozen; "garbled" hashes get an answer that is neither yes nor no. */
+    frozen?: string[];
+    garbled?: string[];
+  },
   faults: Faults = {}
 ) {
   const requests: Array<{ host: string; path: string; body?: any }> = [];
@@ -70,6 +77,11 @@ function fakeServices(
     return (abi.encodeParameter(RESULTS_TYPE, results) as string).slice(2);
   };
 
+  const frozenAnswer = (hash: string) => {
+    if ((ledgers.garbled || []).includes(hash)) return uint(7);
+    return uint((ledgers.frozen || []).includes(hash) ? 1 : 0);
+  };
+
   const fetch: balances.Fetch = async (url, init) => {
     const [, host, path] = /^https:\/\/([^/]+)(.*)$/.exec(url) as RegExpExecArray;
     const body = init && init.body ? JSON.parse(init.body) : undefined;
@@ -94,6 +106,7 @@ function fakeServices(
       }
       const to = body.params[0].to.slice(2).toLowerCase();
       const data: string = body.params[0].data.slice(2);
+      if (to === ETH_USDT && data.startsWith("e47d6060")) return ok(`0x${frozenAnswer(data.slice(-40))}`);
       if (to === ETH_USDT) return ok(`0x${uint(ledger.token[data.slice(-40)] || BigInt(0))}`);
       const answer = runBulk(ledger, ETH_MULTICALL, ETH_USDT, data.slice(8));
       return answer === undefined
@@ -119,6 +132,9 @@ function fakeServices(
       }
       if (path === "/wallet/triggerconstantcontract") {
         const contract = hashOf(body.contract_address);
+        if (body.function_selector === "isBlackListed(address)" && contract === TRON_USDT) {
+          return reply(200, { result: { result: true }, constant_result: [frozenAnswer(body.parameter.slice(-40))] });
+        }
         if (body.function_selector === "balanceOf(address)" && contract === TRON_USDT) {
           return reply(200, {
             result: { result: true },
@@ -377,6 +393,30 @@ describe("Ethereum and Tron balances", () => {
     await balances.lookupEthereum(items(3), services.ctx);
     await balances.lookupTron(items(3), services.ctx);
     expect(services.hosts().sort()).toEqual(["ethereum-rpc.publicnode.com", "tron-rpc.publicnode.com"]);
+  });
+});
+
+describe("USDT frozen by Tether", () => {
+  it("tells a frozen account from an ordinary one, on Tron and on Ethereum", async () => {
+    const services = fakeServices({ eth: ETH_LEDGER(), tron: TRON_LEDGER(), frozen: [account(9), account(7)] });
+    expect(await balances.usdtFrozenOnTron(account(9), services.ctx)).toBe(true);
+    expect(await balances.usdtFrozenOnTron(account(4), services.ctx)).toBe(false);
+    expect(await balances.usdtFrozenOnEthereum(account(7), services.ctx)).toBe(true);
+    expect(await balances.usdtFrozenOnEthereum(account(3), services.ctx)).toBe(false);
+    // The question goes to the USDT contract of each chain, by the name of its public freeze list.
+    const tron = services.requests.find((r) => r.host === "tron-rpc.publicnode.com");
+    expect(tron && tron.body).toMatchObject({
+      contract_address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      function_selector: "isBlackListed(address)",
+    });
+    const eth = services.requests.find((r) => r.host === "ethereum-rpc.publicnode.com");
+    expect(eth && eth.body.params[0]).toEqual({ to: `0x${ETH_USDT}`, data: `0xe47d6060${word(account(7))}` });
+  });
+
+  it("fails rather than guessing when the answer is neither yes nor no", async () => {
+    const services = fakeServices({ eth: ETH_LEDGER(), tron: TRON_LEDGER(), garbled: [account(5)] });
+    await expect(balances.usdtFrozenOnTron(account(5), services.ctx)).rejects.toThrow(/neither yes nor no/);
+    await expect(balances.usdtFrozenOnEthereum(account(5), services.ctx)).rejects.toThrow(/neither yes nor no/);
   });
 });
 

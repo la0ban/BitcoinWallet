@@ -208,6 +208,8 @@ const SELECTOR = {
   balanceOf: "70a08231",
   /** getEthBalance(address): the chain's native coin, so TRX on Tron */
   getEthBalance: "4d2301cc",
+  /** isBlackListed(address), on the USDT contract */
+  isBlackListed: "e47d6060",
 };
 
 const word = (hex: string) => hex.padStart(64, "0");
@@ -616,6 +618,35 @@ export function readTronControl(account: any, self: string): TronControl {
 export async function tronControl(hash: string, ctx: LookupContext): Promise<TronControl> {
   const self = tronAddress(hash);
   return readTronControl(await tronPost(ctx, "/wallet/getaccount", { address: self }), self);
+}
+
+/*
+ * ── USDT: frozen accounts ──────────────────────────────────────────────────────────────────────────────────────────
+ *
+ * Tether can freeze ("blacklist") an account. The USDT on a frozen account stays visible, but nobody can send it,
+ * whatever key they hold, until Tether lifts the freeze. A balance on a frozen account is therefore not money that
+ * its recovery phrase can move.
+ */
+
+function readFlag(answer: string, what: string): boolean {
+  const digits = answer.replace(/^0x/, "");
+  if (/^0{64}$/.test(digits)) return false;
+  if (/^0{63}1$/.test(digits)) return true;
+  throw new ServiceFailure(`${what} sent an answer that is neither yes nor no`, false);
+}
+
+/** Whether Tether has frozen this account's USDT on Tron. */
+export async function usdtFrozenOnTron(hash: string, ctx: LookupContext): Promise<boolean> {
+  return readFlag(await tronConstantCall(ctx, TRON_USDT, "isBlackListed(address)", word(hash)), "The Tron service");
+}
+
+/** Whether Tether has frozen this account's USDT on Ethereum. */
+export async function usdtFrozenOnEthereum(hash: string, ctx: LookupContext): Promise<boolean> {
+  const answer = await ethRpc(ctx, "eth_call", [
+    { to: `0x${ETH_USDT}`, data: `0x${SELECTOR.isBlackListed}${word(hash)}` },
+    "latest",
+  ]);
+  return readFlag(answer, "The Ethereum service");
 }
 
 /*

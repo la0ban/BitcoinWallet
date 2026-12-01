@@ -36,8 +36,10 @@ interface Row {
   address: string;
   usd?: number;
   notes: string[];
-  /** A warning that changes what the balance means. */
-  alarm?: string;
+  /** Warnings that change what the balance means: the phrase cannot move it. */
+  alarms: string[];
+  /** True when Tether has frozen the account this USDT sits on. */
+  frozen?: boolean;
 }
 
 /** Order used when no prices are available: the coins this tool is mostly used for come first. */
@@ -174,13 +176,16 @@ export function createBalancesPanel(): BalancesPanel {
         const mine = rows.filter((row) => row.asset === asset);
         if (!mine.length) continue;
         const sum = mine.reduce((total, row) => total + row.amount, BigInt(0));
+        const frozen = mine.reduce((total, row) => (row.frozen ? total + row.amount : total), BigInt(0));
         const usd = mine.reduce((total, row) => total + (row.usd || 0), 0);
         grand += usd;
         totals.append(
           el(
             "li",
             undefined,
-            `${balances.ASSET_INFO[asset].name}: ${amountText(sum, asset)}${prices ? `, about ${dollars(usd)}` : ""}`
+            `${balances.ASSET_INFO[asset].name}: ${amountText(sum, asset)}${prices ? `, about ${dollars(usd)}` : ""}${
+              frozen > BigInt(0) ? `. FROZEN by Tether: ${amountText(frozen, asset)} of it` : ""
+            }`
           )
         );
       }
@@ -188,12 +193,20 @@ export function createBalancesPanel(): BalancesPanel {
       if (prices) $out.append(el("p", undefined, `Total: about ${dollars(grand)} at current prices.`));
     }
 
-    for (const row of rows.filter((r) => r.alarm)) {
-      const alarm = el("div", "finder-error");
-      alarm.append(el("div", "finder-verdict-title", `WARNING about ${row.address}`));
-      alarm.append(el("div", undefined, row.alarm));
-      $out.append(alarm);
+    // One warning box per address, however many coins it holds.
+    const warned = new Map<string, string[]>();
+    for (const row of rows) {
+      if (!row.alarms.length) continue;
+      const list = warned.get(row.address) || [];
+      for (const text of row.alarms) if (!list.includes(text)) list.push(text);
+      warned.set(row.address, list);
     }
+    warned.forEach((texts, address) => {
+      const alarm = el("div", "finder-error");
+      alarm.append(el("div", "finder-verdict-title", `WARNING about ${address}`));
+      for (const text of texts) alarm.append(el("div", undefined, text));
+      $out.append(alarm);
+    });
 
     if (rows.length) {
       const table = el("table", "finder-table");
@@ -215,10 +228,10 @@ export function createBalancesPanel(): BalancesPanel {
           el("div", "finder-address", row.address),
           el("div", "finder-position", describeKey(scanned, row.key))
         );
-        if (row.alarm) where.append(el("div", "finder-warning", "See the warning above."));
+        if (row.alarms.length) where.append(el("div", "finder-warning", "See the warning above."));
         for (const note of row.notes) where.append(el("div", "finder-warning", note));
         body.append(
-          el("tr", row.alarm ? "finder-row-alarm" : undefined).append(
+          el("tr", row.alarms.length ? "finder-row-alarm" : undefined).append(
             el("td", undefined, count(n + 1)),
             where,
             el("td", undefined, balances.ASSET_INFO[row.asset].name),
@@ -290,7 +303,7 @@ export function createBalancesPanel(): BalancesPanel {
               row.address,
               finder.pathToString(finder.keyPath(scanned, row.key)),
               finder.keyTemplate(scanned, row.key).label,
-              (row.alarm ? [row.alarm] : []).concat(row.notes).join(" "),
+              row.alarms.concat(row.notes).join(" "),
             ]
               .map(csvCell)
               .join(",")
@@ -400,6 +413,7 @@ export function createBalancesPanel(): BalancesPanel {
           address: finder.keyAddress(scanned, k, format),
           usd: value(asset, amount),
           notes,
+          alarms: [],
         });
       };
       for (const item of plan.tron) {
@@ -438,11 +452,13 @@ export function createBalancesPanel(): BalancesPanel {
         if (!control) {
           row.notes.push("Could not check who controls this account.");
         } else if (!control.ownerIsSelf) {
-          row.alarm = `Control of this account has been assigned to ${
-            control.owners.length === 1 ? "another address" : "other addresses"
-          } (${control.owners.join(
-            ", "
-          )}). This wallet's key, and so its recovery phrase, cannot move these funds. Do not send TRX to it “to cover fees”: a published phrase for an account like this is a known scam.`;
+          row.alarms.push(
+            `Control of this account has been assigned to ${
+              control.owners.length === 1 ? "another address" : "other addresses"
+            } (${control.owners.join(
+              ", "
+            )}). This wallet's key, and so its recovery phrase, cannot move these funds. Do not send TRX to it “to cover fees”: a published phrase for an account like this is a known scam.`
+          );
         } else if (!control.activeIsSelf) {
           row.notes.push(
             "Sending from this account needs a signature this wallet's key cannot give alone, though its key can change that."
@@ -454,6 +470,28 @@ export function createBalancesPanel(): BalancesPanel {
         }
       }
       lines.Tron.text(`Tron: done, ${plural(plan.tron.length, "address", "addresses")}`);
+
+      // Tether can freeze an account. The USDT then stays visible but cannot be sent by anyone.
+      for (const row of rows) {
+        if (row.asset !== "USDT-TRON" && row.asset !== "USDT-ETH") continue;
+        const hash = finder.toHex(scanned.ethHash.subarray(row.key * 20, row.key * 20 + 20));
+        try {
+          row.frozen =
+            row.asset === "USDT-TRON"
+              ? await balances.usdtFrozenOnTron(hash, context("Tron"))
+              : await balances.usdtFrozenOnEthereum(hash, context("Ethereum"));
+          if (row.frozen) {
+            row.alarms.push(
+              "Tether has FROZEN this address: it is on the USDT freeze list. The USDT on it cannot be moved by anyone, whatever key or recovery phrase they hold, unless Tether lifts the freeze."
+            );
+          }
+        } catch (e) {
+          if (e instanceof balances.LookupCancelled) throw e;
+          row.notes.push("Could not check whether Tether has frozen this address.");
+        }
+      }
+      lines.Tron.text(`Tron: done, ${plural(plan.tron.length, "address", "addresses")}`);
+      lines.Ethereum.text(`Ethereum: done, ${plural(plan.ethereum.length, "address", "addresses")}`);
 
       if (prices) {
         rows.sort((a, b) => (b.usd || 0) - (a.usd || 0) || (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0));
