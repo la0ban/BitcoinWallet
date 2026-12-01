@@ -1372,7 +1372,7 @@
         <div class="choice-card" id="choice-finder">
           <div class="choice-card-icon">🔎</div>
           <h3>Find My Addresses</h3>
-          <p>List every Bitcoin, Ethereum and Tron (USDT) address this KeepKey controls, and check whether an address belongs to it</p>
+          <p>From a recovery phrase (no device needed): list every Bitcoin, Ethereum and Tron (USDT) address, check addresses, and rank balances highest first</p>
         </div>
 
         <div class="choice-card" id="choice-user">
@@ -1395,19 +1395,22 @@
 
       <div class="finder-container">
         <div class="kyc-step">
-          <h3>1. Choose the wallet</h3>
-          <p><strong>A KeepKey.</strong> Plug it in and close any other KeepKey app. This page reads public keys only: it cannot move funds and never sees a recovery phrase. Addresses are worked out in this browser.</p>
-          <div class="device-buttons">
-            <button id="finder-pair" class="button">Pair KeepKey</button>
-          </div>
-          <div class="device-status">
-            <span class="status-indicator" id="finder-status-indicator"></span>
-            <span id="finder-status-text">Not connected</span>
-          </div>
-          <div id="finder-device-note" class="finder-note" style="display: none;"></div>
-          <p style="margin-top: 1.5em;"><strong>Or a recovery phrase.</strong> Never type a recovery phrase on this page. Open the <a href="./phrase.html" target="_blank" rel="noopener">offline recovery-phrase page</a>, which turns the phrase into a file of public keys that cannot move funds, then load that file here.</p>
+          <h3>1. Load your wallet</h3>
+          <p><strong>From a recovery phrase (no device needed).</strong> Never type the phrase on this page. First open the <a href="./phrase.html" target="_blank" rel="noopener">offline recovery-phrase page</a>: it turns the words and password into a public-keys file. Then choose that file here:</p>
           <input type="file" id="finder-file" accept=".json,application/json" />
           <div id="finder-file-status"></div>
+          <details style="margin-top: 1.5em;">
+            <summary>Or use a KeepKey hardware wallet instead</summary>
+            <p style="margin-top: 1em;">Plug it in and close any other KeepKey app. Only public keys are read.</p>
+            <div class="device-buttons">
+              <button id="finder-pair" class="button-outline">Pair KeepKey</button>
+            </div>
+            <div class="device-status">
+              <span class="status-indicator" id="finder-status-indicator"></span>
+              <span id="finder-status-text">Not connected</span>
+            </div>
+            <div id="finder-device-note" class="finder-note" style="display: none;"></div>
+          </details>
         </div>
 
         <div class="kyc-step">

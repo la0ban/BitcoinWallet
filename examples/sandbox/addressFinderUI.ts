@@ -373,7 +373,7 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
   function currentSources(): Source[] | string {
     if (file) return file.wallets.map((w) => ({ label: w.label, keys: phrase.fileKeySource(w) }));
     const wallet = host.getWallet();
-    if (!wallet) return "Connect your KeepKey or load a public-keys file first (step 1).";
+    if (!wallet) return "Load your public-keys file first (step 1). Make it on the offline recovery-phrase page.";
     return [{ keys: wallet, device: wallet }];
   }
 
