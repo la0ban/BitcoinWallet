@@ -24,6 +24,9 @@
 !/docs/**
 !/examples/
 !/examples/sandbox/
+!/examples/sandbox/addressFinder.ts
+!/examples/sandbox/addressFinder.test.ts
+!/examples/sandbox/addressFinderUI.ts
 !/examples/sandbox/blockchainTools.ts
 !/examples/sandbox/chains.ts
 !/examples/sandbox/developerTools.ts

@@ -188,7 +188,7 @@
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
         gap: 2em;
-        max-width: 900px;
+        max-width: 1100px;
         width: 100%;
       }
 
@@ -401,6 +401,195 @@
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
+      }
+
+      /* Address Finder */
+      .finder-container {
+        max-width: 1280px;
+        margin: 2em auto;
+        padding: 0 2em;
+      }
+
+      .finder-container h3 small {
+        font-size: 0.6em;
+        opacity: 0.7;
+      }
+
+      .finder-range,
+      .finder-controls {
+        display: flex;
+        gap: 1.5em;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        margin: 1em 0;
+      }
+
+      .finder-range label,
+      .finder-controls label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4em;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .finder-controls label {
+        flex: 1 1 280px;
+      }
+
+      .finder-range select,
+      .finder-controls select {
+        margin-bottom: 0;
+      }
+
+      .finder-container input[type="number"] {
+        color: var(--keepkey-white) !important;
+        background-color: var(--keepkey-gray) !important;
+        border-color: var(--keepkey-gold) !important;
+        width: 10em;
+        margin-bottom: 0;
+      }
+
+      .finder-note,
+      .finder-error {
+        margin-top: 1em;
+        padding: 0.8em 1em;
+        border-left: 4px solid var(--keepkey-gold);
+        background-color: var(--keepkey-gray);
+        border-radius: 4px;
+      }
+
+      .finder-error {
+        border-left-color: var(--keepkey-error);
+      }
+
+      .finder-note ul,
+      .finder-container details ul {
+        margin: 0.5em 0 0 1.2em;
+      }
+
+      .finder-ok,
+      .finder-bad {
+        margin-top: 0.4em;
+        padding-left: 0.8em;
+        border-left: 4px solid var(--keepkey-success);
+      }
+
+      .finder-bad {
+        border-left-color: var(--keepkey-error);
+      }
+
+      .finder-warning {
+        margin-top: 0.5em;
+        opacity: 0.85;
+        font-style: italic;
+      }
+
+      .finder-address {
+        font-family: 'Courier New', Courier, monospace;
+        word-break: break-all;
+      }
+
+      .finder-position {
+        font-size: 0.85em;
+        opacity: 0.7;
+      }
+
+      /* Long button labels and long addresses must wrap in narrow windows instead of spilling out. */
+      .finder-container button {
+        white-space: normal !important;
+        max-width: 100%;
+      }
+
+      .finder-confirm,
+      #finder-coverage,
+      #finder-targets-feedback {
+        overflow-wrap: anywhere;
+      }
+
+      .finder-bar {
+        height: 14px;
+        background-color: var(--keepkey-gray);
+        border-radius: 7px;
+        overflow: hidden;
+        margin: 1em 0 0.5em 0;
+      }
+
+      #finder-bar-fill {
+        height: 100%;
+        width: 0;
+        background-color: var(--keepkey-gold);
+        transition: width 0.2s;
+      }
+
+      .finder-headline {
+        font-size: 1.4em;
+        font-weight: 700;
+        margin-bottom: 1em;
+      }
+
+      .finder-verdict {
+        border: 2px solid var(--keepkey-light-gray);
+        border-left-width: 10px;
+        border-radius: 6px;
+        padding: 1em 1.2em;
+        margin-bottom: 1em;
+        background-color: var(--keepkey-black);
+      }
+
+      .finder-verdict.found {
+        border-color: var(--keepkey-success);
+      }
+
+      .finder-verdict.missing {
+        border-color: var(--keepkey-error);
+      }
+
+      .finder-verdict-title {
+        font-weight: 700;
+        font-size: 1.1em;
+        margin-bottom: 0.4em;
+      }
+
+      .finder-confirm {
+        margin-top: 0.6em;
+      }
+
+      .finder-table-wrap {
+        overflow-x: auto;
+      }
+
+      .finder-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.9em;
+        margin: 0;
+      }
+
+      .finder-table th,
+      .finder-table td {
+        padding: 0.5em 0.8em;
+        border-bottom: 1px solid var(--keepkey-gray);
+        text-align: left;
+        white-space: nowrap;
+        vertical-align: top;
+      }
+
+      .finder-table td.finder-address {
+        white-space: normal;
+        min-width: 22em;
+      }
+
+      .finder-pager {
+        display: flex;
+        gap: 1em;
+        align-items: center;
+        flex-wrap: wrap;
+        margin: 1em 0;
+      }
+
+      .finder-pager button {
+        margin: 0;
       }
 
       /* Developer Mode */
@@ -1139,6 +1328,9 @@
 
       <!-- Mode Switcher (hidden until a mode is selected) -->
       <div class="mode-switcher" id="mode-switcher">
+        <button class="mode-btn" id="switch-to-finder">
+          <span>🔎</span> Find Addresses
+        </button>
         <button class="mode-btn" id="switch-to-kyc">
           <span>✍️</span> Sign Message
         </button>
@@ -1157,6 +1349,12 @@
       <p>Choose your path to get started</p>
 
       <div class="choice-cards">
+        <div class="choice-card" id="choice-finder">
+          <div class="choice-card-icon">🔎</div>
+          <h3>Find My Addresses</h3>
+          <p>List every Bitcoin, Ethereum and Tron (USDT) address this KeepKey controls, and check whether an address belongs to it</p>
+        </div>
+
         <div class="choice-card" id="choice-user">
           <div class="choice-card-icon">✍️</div>
           <h3>Sign a Message</h3>
@@ -1168,6 +1366,123 @@
           <h3>Developer Testing</h3>
           <p>I want to test wallet endpoints and functionality</p>
         </div>
+      </div>
+    </div>
+
+    <!-- Address Finder Screen -->
+    <div id="finder-screen" class="app-screen">
+      <button class="back-button button-outline" id="finder-back">← Back</button>
+
+      <div class="finder-container">
+        <div class="kyc-step">
+          <h3>1. Connect your KeepKey</h3>
+          <p>Plug in the KeepKey and close any other KeepKey app. This page reads public keys only: it cannot move funds and never sees your recovery phrase. Addresses are worked out in this browser and are not sent anywhere.</p>
+          <div class="device-buttons">
+            <button id="finder-pair" class="button">Pair KeepKey</button>
+          </div>
+          <div class="device-status">
+            <span class="status-indicator" id="finder-status-indicator"></span>
+            <span id="finder-status-text">Not connected</span>
+          </div>
+          <div id="finder-device-note" class="finder-note" style="display: none;"></div>
+        </div>
+
+        <div class="kyc-step">
+          <h3>2. Addresses to look for <small>(optional)</small></h3>
+          <p>Paste Bitcoin, Ethereum or Tron addresses, one per line. USDT has no address of its own: on Tron it sits on a Tron address (T…), on Ethereum on an Ethereum address (0x…). Leave this empty to just list the wallet's addresses.</p>
+          <textarea id="finder-targets" placeholder="One address per line" spellcheck="false" autocomplete="off"></textarea>
+          <div id="finder-targets-feedback"></div>
+        </div>
+
+        <div class="kyc-step">
+          <h3>3. How far to look</h3>
+          <p>A wallet has no fixed number of addresses: accounts and addresses are numbered from 0 with no upper limit. Choose how many of each to check. Larger numbers take longer.</p>
+          <div class="finder-range">
+            <label>Accounts
+              <input type="number" id="finder-accounts" value="20" min="1" step="1" />
+            </label>
+            <label>Addresses per account
+              <input type="number" id="finder-addresses" value="100" min="1" step="1" />
+            </label>
+            <label>Paths
+              <select id="finder-scope">
+                <option value="all" selected>Every known path, including legacy and wrong-chain ones</option>
+                <option value="standard">Standard wallet paths only (faster)</option>
+              </select>
+            </label>
+          </div>
+          <details>
+            <summary>Advanced: add your own path patterns</summary>
+            <p style="margin-top: 1em;">One pattern per line, for example <span class="finder-address">m/44'/195'/a'/0/i</span>. Use <span class="finder-address">a</span> for the account number, <span class="finder-address">c</span> for receiving/change and <span class="finder-address">i</span> for the address number; add <span class="finder-address">'</span> after a hardened position.</p>
+            <textarea id="finder-custom" placeholder="m/44'/195'/a'/0/i" spellcheck="false" autocomplete="off" style="min-height: 70px;"></textarea>
+          </details>
+          <div id="finder-plan" style="margin-top: 1em;"></div>
+        </div>
+
+        <div class="kyc-step">
+          <h3>4. Scan</h3>
+          <button id="finder-scan" class="button kyc-sign-button">Scan this KeepKey</button>
+          <button id="finder-cancel" class="button-outline" style="display: none;">Cancel</button>
+          <div id="finder-progress" style="display: none;">
+            <div class="finder-bar"><div id="finder-bar-fill"></div></div>
+            <div id="finder-progress-text"></div>
+          </div>
+          <div id="finder-error" class="finder-error" style="display: none;"></div>
+        </div>
+
+        <div id="finder-results" style="display: none;">
+          <div class="kyc-step">
+            <h3>Result</h3>
+            <div id="finder-verdicts"></div>
+            <button id="finder-recheck" class="button-outline" style="margin: 0;">Check the addresses in step 2 again (no new scan)</button>
+          </div>
+
+          <div class="kyc-step">
+            <h3>What was checked</h3>
+            <div id="finder-coverage"></div>
+          </div>
+
+          <div class="kyc-step">
+            <h3>All addresses</h3>
+            <div class="finder-controls">
+              <label>Show
+                <select id="finder-view"></select>
+              </label>
+              <label>Address format
+                <select id="finder-format">
+                  <option value="usual" selected>The usual format for each path</option>
+                  <option value="tron">Tron (T…)</option>
+                  <option value="eth">Ethereum (0x…)</option>
+                  <option value="btc-p2pkh">Bitcoin Legacy (1…)</option>
+                  <option value="btc-p2sh-p2wpkh">Bitcoin SegWit (3…)</option>
+                  <option value="btc-p2wpkh">Bitcoin Native SegWit (bc1q…)</option>
+                  <option value="btc-p2tr">Bitcoin Taproot (bc1p…)</option>
+                </select>
+              </label>
+            </div>
+            <div class="finder-pager">
+              <button id="finder-prev" class="button-outline">← Previous</button>
+              <button id="finder-next" class="button-outline">Next →</button>
+              <span id="finder-page-info"></span>
+            </div>
+            <div class="finder-table-wrap">
+              <table class="finder-table" id="finder-table">
+                <thead>
+                  <tr><th>#</th><th>Path</th><th>Address</th><th>Format</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="finder-pager">
+              <button id="finder-download-standard" class="button">Download standard addresses (CSV)</button>
+              <button id="finder-download-all" class="button-outline">Download every key in all six formats (CSV, large)</button>
+            </div>
+            <p style="opacity: 0.8;">These files list your wallet's addresses. Anyone who has them can see your balances and history, so keep them private.</p>
+          </div>
+        </div>
+
+        <!-- Padding for event log -->
+        <div style="height: 250px;"></div>
       </div>
     </div>
 
@@ -1396,23 +1711,6 @@
             <button class="button-outline" id="doClearSession">Clear Session</button>
           </div>
           <input type="text" class="xpubResults" placeholder="Results..." />
-        </div>
-
-        <!-- Tron Address Check -->
-        <div class="container" id="tronCheck" style="margin-top: 2em;">
-          <h3>Tron Address Check</h3>
-          <p style="opacity: 0.8;">
-            Paste Tron addresses (one per line). The connected KeepKey's Tron addresses are generated without
-            showing them on the device screen and compared with your list. Nothing is sent over the internet.
-          </p>
-          <textarea id="tronCheckTargets" placeholder="T... (one address per line)" style="width: 100%; min-height: 80px;"></textarea>
-          <div style="margin-top: 0.5em;">
-            <label>Addresses to check per derivation path pattern:
-              <input type="number" id="tronCheckCount" value="20" min="1" max="200" style="width: 6em;" />
-            </label>
-            <button class="button" id="tronCheckRun">Check against KeepKey</button>
-          </div>
-          <pre id="tronCheckResults" style="white-space: pre-wrap; word-break: break-all; margin-top: 1em;"></pre>
         </div>
 
         <!-- Padding for event log -->

@@ -9,6 +9,7 @@ import { TypedData } from "eip-712";
 import $ from "jquery";
 import Web3 from "web3";
 
+import { initAddressFinder } from "./addressFinderUI";
 import { initializeBlockchainHeaders } from "./blockchainTools";
 import { CHAIN_CONFIGS } from "./chains";
 import {
@@ -300,19 +301,39 @@ async function deviceConnected(deviceId) {
   updateSettingsButtonVisibility();
 }
 
+// The address finder shares the paired wallet with the other screens.
+const addressFinder = initAddressFinder({
+  getWallet: () => wallet,
+  pairKeepKey: async () => {
+    wallet = await keepkeyAdapter.pairDevice(undefined, /*tryDebugLink=*/ true);
+    window["wallet"] = wallet;
+    updateSettingsButtonVisibility();
+    return wallet;
+  },
+});
+
 /**
  * START UP
  * Initialize all adapters on page load
  */
 (async () => {
   keyring.onAny((name: string[], ...values: any[]) => {
+    // An address-finder scan makes hundreds of public-key requests in a row. Logging them would bury the log and leave
+    // the wallet's account public keys in the page and the console; the finder reports its own progress instead.
+    if (addressFinder.isScanning()) return;
+
     const [[deviceId, event]] = values;
     const { from_wallet = false, message_type } = event;
     const direction = from_wallet ? "🔑" : "💻";
     console.debug(`${deviceId} ${direction} ${message_type}`, event);
 
+    // Appended as text nodes: rebuilding innerHTML per event gets slow as the log grows, and device-supplied
+    // strings (a label, say) must not be parsed as HTML.
     const log = document.getElementById("eventLog");
-    log.innerHTML += `<div class="eventEntry">Event: ${name}<br />Values: ${JSON.stringify(values)}</div>`;
+    const entry = document.createElement("div");
+    entry.className = "eventEntry";
+    entry.append(`Event: ${name}`, document.createElement("br"), `Values: ${JSON.stringify(values)}`);
+    log.appendChild(entry);
     log.scrollTop = log.scrollHeight;
   });
 
@@ -522,7 +543,7 @@ $("#settings-keyring").on("change", async () => {
  */
 
 // Helper function to switch modes with smooth scroll
-function switchToMode(mode: "kyc" | "developer") {
+function switchToMode(mode: "finder" | "kyc" | "developer") {
   // Smooth scroll to top first
   window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -534,22 +555,23 @@ function switchToMode(mode: "kyc" | "developer") {
     // Show mode switcher in header
     $("#mode-switcher").addClass("active");
 
-    // Update active mode buttons
-    if (mode === "kyc") {
-      $("#kyc-screen").addClass("active");
-      $("#developer-screen").removeClass("active");
-      $("#switch-to-kyc").addClass("active-mode");
-      $("#switch-to-dev").removeClass("active-mode");
-    } else {
-      $("#developer-screen").addClass("active");
-      $("#kyc-screen").removeClass("active");
-      $("#switch-to-dev").addClass("active-mode");
-      $("#switch-to-kyc").removeClass("active-mode");
-    }
+    // Show the chosen screen and highlight its header button
+    $("#finder-screen").toggleClass("active", mode === "finder");
+    $("#kyc-screen").toggleClass("active", mode === "kyc");
+    $("#developer-screen").toggleClass("active", mode === "developer");
+    $("#switch-to-finder").toggleClass("active-mode", mode === "finder");
+    $("#switch-to-kyc").toggleClass("active-mode", mode === "kyc");
+    $("#switch-to-dev").toggleClass("active-mode", mode === "developer");
+
+    if (mode === "finder") void addressFinder.refresh();
   }, 150);
 }
 
 // Welcome screen choices
+$("#choice-finder").on("click", function () {
+  switchToMode("finder");
+});
+
 $("#choice-user").on("click", function () {
   switchToMode("kyc");
 });
@@ -559,6 +581,10 @@ $("#choice-developer").on("click", function () {
 });
 
 // Mode switcher buttons in header
+$("#switch-to-finder").on("click", function () {
+  switchToMode("finder");
+});
+
 $("#switch-to-kyc").on("click", function () {
   switchToMode("kyc");
 });
@@ -568,7 +594,7 @@ $("#switch-to-dev").on("click", function () {
 });
 
 // Back buttons
-$("#kyc-back, #dev-back").on("click", function () {
+$("#finder-back, #kyc-back, #dev-back").on("click", function () {
   $(".app-screen").removeClass("active");
   $("#welcome-screen").addClass("active");
   $("#mode-switcher").removeClass("active");
@@ -4238,67 +4264,4 @@ $btcTxSegWitNative.on("click", async (e) => {
 
   // set mnemonic back to alcohol abuse
   await wallet.loadDevice({ mnemonic });
-});
-
-/*
- * Tron address check: compare pasted addresses with the connected device's Tron addresses.
- * Scans the two common derivation patterns:
- *   m/44'/195'/i'/0/0  (KeepKey default, account index)
- *   m/44'/195'/0'/0/i  (TronLink / Trust style, address index)
- */
-$("#tronCheckRun").on("click", async (e) => {
-  e.preventDefault();
-  const $out = $("#tronCheckResults");
-  if (!wallet) {
-    $out.text("No wallet connected. Pair your KeepKey first.");
-    return;
-  }
-  if (!wallet._supportsTron || typeof wallet.tronGetAddress !== "function") {
-    $out.text("This device or firmware does not support Tron.");
-    return;
-  }
-  const targets = String($("#tronCheckTargets").val() || "")
-    .split(/[\s,]+/)
-    .map((a) => a.trim())
-    .filter((a) => a.length > 0);
-  if (targets.length === 0) {
-    $out.text("Paste at least one Tron address.");
-    return;
-  }
-  const count = Math.max(1, Math.min(200, parseInt(String($("#tronCheckCount").val()), 10) || 20));
-  const H = 0x80000000;
-  const patterns = [
-    { name: "m/44'/195'/i'/0/0", path: (i: number) => [H + 44, H + 195, H + i, 0, 0] },
-    { name: "m/44'/195'/0'/0/i", path: (i: number) => [H + 44, H + 195, H + 0, 0, i] },
-  ];
-  const found = new Map<string, string>();
-  const lines: string[] = [];
-  try {
-    for (const pat of patterns) {
-      for (let i = 0; i < count; i++) {
-        const addressNList = pat.path(i);
-        if (pat.name.endsWith("/0'/0/i") && i === 0) continue; // same path as account 0 above
-        $out.text(`Checking ${pat.name} with i = ${i} ...\n` + lines.join("\n"));
-        const address = await wallet.tronGetAddress({ addressNList, showDisplay: false });
-        if (targets.includes(address) && !found.has(address)) {
-          found.set(address, core.addressNListToBIP32(addressNList));
-          lines.push(`MATCH: ${address} at ${core.addressNListToBIP32(addressNList)}`);
-        }
-        if (found.size === targets.length) break;
-      }
-      if (found.size === targets.length) break;
-    }
-  } catch (err) {
-    lines.push("Error while reading addresses: " + (err && err.message ? err.message : String(err)));
-  }
-  const summary = targets.map((t) =>
-    found.has(t) ? `YES  ${t}  belongs to this KeepKey (${found.get(t)})` : `NO   ${t}  not found in scanned paths`
-  );
-  $out.text(
-    summary.join("\n") +
-      `\n\nScanned the first ${count} addresses of each pattern: ${patterns.map((p) => p.name).join(", ")}.` +
-      (found.size < targets.length
-        ? "\n\"NO\" only means it is not in the scanned range. It could still be on a higher index, under a passphrase-protected wallet, or on a different seed. To use a passphrase, enable it on the device and pair again."
-        : "")
-  );
 });
