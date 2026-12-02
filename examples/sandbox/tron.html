@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tron USDT Recovery | KeepKey</title>
+    <style>
+      :root {
+        --bg: #14161a;
+        --panel: #1d2026;
+        --line: #343943;
+        --text: #e8e9ec;
+        --muted: #9aa0ab;
+        --accent: #e0b84c;
+        --good: #5fce8a;
+        --bad: #f0706a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        padding: 24px 16px 64px;
+        background: var(--bg);
+        color: var(--text);
+        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 980px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 0 0 12px;
+      }
+      p {
+        margin: 0 0 12px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      section {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 18px;
+        margin-top: 18px;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      input,
+      textarea {
+        width: 100%;
+        padding: 9px 10px;
+        background: var(--bg);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font: 14px ui-monospace, Menlo, Consolas, monospace;
+      }
+      input[type="checkbox"] {
+        width: auto;
+      }
+      textarea {
+        min-height: 64px;
+        resize: vertical;
+      }
+      button {
+        padding: 9px 16px;
+        border-radius: 6px;
+        border: 1px solid var(--accent);
+        background: var(--accent);
+        color: #17181b;
+        font: 600 14px system-ui, sans-serif;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--accent);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-top: 12px;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .status {
+        margin-top: 12px;
+        min-height: 22px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .status.good {
+        color: var(--good);
+      }
+      .status.bad {
+        color: var(--bad);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin-top: 12px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      th {
+        color: var(--muted);
+        font-weight: 600;
+      }
+      td.mono {
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+      }
+      tr.match td {
+        background: rgba(95, 206, 138, 0.13);
+      }
+      tr.funded td {
+        background: rgba(224, 184, 76, 0.1);
+      }
+      td button {
+        padding: 4px 10px;
+        font-size: 13px;
+      }
+      dialog {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 20px;
+        max-width: 340px;
+      }
+      dialog::backdrop {
+        background: rgba(0, 0, 0, 0.6);
+      }
+      .pinpad {
+        display: grid;
+        grid-template-columns: repeat(3, 64px);
+        gap: 8px;
+        justify-content: center;
+        margin: 14px 0;
+      }
+      .pinpad button {
+        height: 56px;
+        font-size: 22px;
+        padding: 0;
+      }
+      #pinDots {
+        text-align: center;
+        font-size: 22px;
+        letter-spacing: 6px;
+        min-height: 32px;
+      }
+      @media (max-width: 640px) {
+        .grid2 {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Tron USDT recovery</h1>
+      <p class="muted">
+        Find which KeepKey address holds your USDT and send it out. The device is never wiped or loaded from this page,
+        and it never asks for a recovery phrase.
+      </p>
+
+      <section>
+        <h2>1. Addresses you expect to hold the funds</h2>
+        <p class="muted">Balances are read from the public Tron network. No device is needed for this step.</p>
+        <label for="expected">Tron addresses (one per line)</label>
+        <textarea id="expected" placeholder="T..." spellcheck="false"></textarea>
+        <div class="row"><button id="checkExpected">Check balances</button></div>
+        <div class="tablewrap">
+          <table id="expectedTable" hidden>
+            <thead>
+              <tr>
+                <th>Address</th>
+                <th>USDT</th>
+                <th>TRX</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="expectedStatus" class="status"></div>
+      </section>
+
+      <section>
+        <h2>2. Connect the KeepKey</h2>
+        <div class="row">
+          <button id="pairUsb">Connect over USB</button>
+          <button id="pairBridge" class="secondary">Connect through KeepKey Desktop</button>
+        </div>
+        <div id="deviceStatus" class="status muted">Not connected.</div>
+      </section>
+
+      <section>
+        <h2>3. Find the addresses on the device</h2>
+        <p class="muted">
+          Tries both layouts wallets use for Tron: one address per account (KeepKey, Ledger) and many addresses under
+          the first account (TronLink and others). Rows matching step 1 are highlighted green.
+        </p>
+        <div class="grid2">
+          <div>
+            <label for="scanCount">How many accounts / addresses to try</label>
+            <input id="scanCount" type="number" min="1" max="100" value="10" />
+          </div>
+          <div>
+            <label for="customPath">Or one specific path</label>
+            <input id="customPath" placeholder="m/44'/195'/0'/0/0" spellcheck="false" />
+          </div>
+        </div>
+        <div class="row">
+          <button id="scan" disabled>Scan device</button>
+          <button id="scanCustom" class="secondary" disabled>Check this path</button>
+          <button id="stopScan" class="secondary" hidden>Stop</button>
+        </div>
+        <div class="tablewrap">
+          <table id="scanTable" hidden>
+            <thead>
+              <tr>
+                <th>Path</th>
+                <th>Address</th>
+                <th>USDT</th>
+                <th>TRX</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="scanStatus" class="status"></div>
+      </section>
+
+      <section>
+        <h2>4. Send USDT</h2>
+        <p class="muted">Pick a sending address with the “Use” button in step 3.</p>
+        <label>Sending from</label>
+        <input id="sendFrom" readonly placeholder="No address selected" />
+        <div class="grid2" style="margin-top: 12px">
+          <div>
+            <label for="sendTo">Recipient Tron address</label>
+            <input id="sendTo" placeholder="T..." spellcheck="false" />
+          </div>
+          <div>
+            <label for="sendAmount">Amount (USDT)</label>
+            <input id="sendAmount" placeholder="0.00" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="row">
+          <button id="sendMax" class="secondary" disabled>Use full balance</button>
+          <button id="review" disabled>Review transfer</button>
+        </div>
+        <div id="reviewBox" class="status"></div>
+        <div class="row" id="confirmRow" hidden>
+          <label style="font-weight: 400; margin: 0">
+            <input type="checkbox" id="confirmCheck" /> I have checked the recipient address and amount. This cannot be
+            undone.
+          </label>
+          <button id="send" disabled>Sign on device and send</button>
+        </div>
+        <div id="sendStatus" class="status"></div>
+      </section>
+    </main>
+
+    <dialog id="pinDialog">
+      <h2>Enter PIN</h2>
+      <p class="muted">Look at the number layout on the KeepKey screen and click the matching positions here.</p>
+      <div id="pinDots"></div>
+      <div class="pinpad" id="pinPad"></div>
+      <div class="row" style="justify-content: space-between">
+        <button id="pinBack" class="secondary">Delete</button>
+        <button id="pinOk">Unlock</button>
+      </div>
+    </dialog>
+
+    <dialog id="passDialog">
+      <h2>Enter passphrase</h2>
+      <p class="muted">Only needed if this wallet was set up with a BIP39 passphrase. It is sent to the device only.</p>
+      <input id="passInput" type="password" autocomplete="off" />
+      <div class="row" style="justify-content: flex-end"><button id="passOk">Continue</button></div>
+    </dialog>
+
+    <script type="module" src="./tron.ts"></script>
+  </body>
+</html>

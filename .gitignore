@@ -33,6 +33,9 @@
 !/examples/sandbox/json/
 !/examples/sandbox/json/**
 !/examples/sandbox/package.json
+!/examples/sandbox/tron.html
+!/examples/sandbox/tron.ts
+!/examples/sandbox/tronLib.ts
 !/examples/sandbox/tsconfig.json
 !/integration/
 !/integration/jest.config.js
