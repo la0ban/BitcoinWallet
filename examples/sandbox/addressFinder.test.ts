@@ -8,6 +8,9 @@ import * as finder from "./addressFinder";
 // the engine uses. Three wallets (one behind a passphrase), every path pattern, all six address formats.
 import * as reference from "./json/addressFinderVectors.json";
 
+// The full path list now includes Tron accounts up to 999, so scans in these tests take longer than jest's default.
+jest.setTimeout(120000);
+
 const ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 // The recovery phrase the repository's KeepKey emulator tests load (integration/src).
 const ALCOHOL = "alcohol woman abuse must during monitor noble actual mixed trade anger aisle";
@@ -279,7 +282,7 @@ describe("path patterns", () => {
   });
 
   it("have no duplicates in the built-in lists", () => {
-    const patterns = allTemplates().map((t) => t.pattern);
+    const patterns = allTemplates().map((t) => t.id || t.pattern);
     expect(new Set(patterns).size).toEqual(patterns.length);
     expect(finder.dedupeTemplates(allTemplates().concat(finder.standardTemplates()))).toHaveLength(patterns.length);
   });

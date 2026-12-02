@@ -165,6 +165,21 @@ export interface PathTemplate {
   /** The address format normally used on this path. */
   format: AddressFormat;
   segments: Segment[];
+  /** Distinguishes two templates with the same pattern but different ranges. Defaults to the pattern. */
+  id?: string;
+  /** Which accounts and addresses to cover, when not simply the scan's range. */
+  extent?: (range: ScanRange) => Extent;
+}
+
+/** Accounts a0 … a1-1 and addresses 0 … i1-1. */
+export interface Extent {
+  a0: number;
+  a1: number;
+  i1: number;
+}
+
+export function extentOf(t: PathTemplate, range: ScanRange): Extent {
+  return t.extent ? t.extent(range) : { a0: 0, a1: range.accounts, i1: range.addresses };
 }
 
 export interface ScanRange {
@@ -208,10 +223,16 @@ function template(
   label: string,
   group: TemplateGroup,
   format: AddressFormat,
-  standard: boolean
+  standard: boolean,
+  extra: { id?: string; extent?: (range: ScanRange) => Extent } = {}
 ): PathTemplate {
-  return { ...parseTemplate(pattern), label, group, format, standard };
+  return { ...parseTemplate(pattern), label, group, format, standard, ...extra };
 }
+
+/** Accounts TronLink, Ledger and similar wallets reach when each extra wallet is a new account number. */
+export const TRON_DEEP_ACCOUNTS = 1000;
+/** Addresses checked in each of those further accounts. */
+export const TRON_DEEP_ADDRESSES = 5;
 
 /** The paths mainstream wallets use for the three supported coins. */
 export function standardTemplates(): PathTemplate[] {
@@ -237,6 +258,30 @@ export function unusualTemplates(): PathTemplate[] {
     template("m/44'/195'/a'/1/i", "Tron, change chain", "tron", "tron", false),
     template("m/44'/195'/a'/i", "Tron, four-level path", "tron", "tron", false),
     template("m/44'/195'/a'", "Tron, account-level key", "tron", "tron", false),
+    // Wallets that add each new wallet as a new account number reach far beyond the scan's account range. This
+    // continues the main Tron path from where the range stops, up to account 999, at the first few addresses.
+    template(
+      "m/44'/195'/a'/0/i",
+      `Tron, further accounts up to ${TRON_DEEP_ACCOUNTS - 1} (extra wallets in TronLink, Ledger and others)`,
+      "tron",
+      "tron",
+      false,
+      {
+        id: "m/44'/195'/a'/0/i#further",
+        extent: (r) => ({
+          a0: r.accounts,
+          a1: Math.max(r.accounts, TRON_DEEP_ACCOUNTS),
+          i1: Math.min(r.addresses, TRON_DEEP_ADDRESSES),
+        }),
+      }
+    ),
+    // Some wallets harden every level. Each such key has to be derived separately, so a small fixed range.
+    template("m/44'/195'/a'/0'/i'", "Tron, every level hardened", "tron", "tron", false, {
+      extent: () => ({ a0: 0, a1: 5, i1: 20 }),
+    }),
+    template("m/44'/195'/a'/0/i'", "Tron, hardened address number", "tron", "tron", false, {
+      extent: () => ({ a0: 0, a1: 5, i1: 20 }),
+    }),
     template("m/44'/60'/a'/1/i", "Ethereum, change chain", "ethereum", "eth", false),
     template("m/44'/60'/a'", "Ethereum, account-level key", "ethereum", "eth", false),
     template("m/44'/61'/a'/0/i", "Ethereum Classic path", "ethereum", "eth", false),
@@ -304,24 +349,39 @@ export function customTemplates(text: string): { templates: PathTemplate[]; erro
 export function dedupeTemplates(list: PathTemplate[]): PathTemplate[] {
   const seen = new Set<string>();
   return list.filter((t) => {
-    if (seen.has(t.pattern)) return false;
-    seen.add(t.pattern);
+    const id = t.id || t.pattern;
+    if (seen.has(id)) return false;
+    seen.add(id);
     return true;
   });
 }
 
-function variableCount(v: PathVariable, range: ScanRange): number {
-  return v === "a" ? range.accounts : v === "c" ? 2 : range.addresses;
+function hasVariable(t: PathTemplate, v: PathVariable): boolean {
+  return t.segments.some((s) => s.variable === v);
 }
 
 export function templateKeyCount(t: PathTemplate, range: ScanRange): number {
+  const e = extentOf(t, range);
   let n = 1;
-  for (const s of t.segments) if (s.variable) n *= variableCount(s.variable, range);
+  for (const s of t.segments) {
+    if (s.variable === "a") n *= Math.max(0, e.a1 - e.a0);
+    else if (s.variable === "c") n *= 2;
+    else if (s.variable === "i") n *= Math.max(0, e.i1);
+  }
   return n;
 }
 
-function hasVariable(t: PathTemplate, v: PathVariable): boolean {
-  return t.segments.some((s) => s.variable === v);
+/** The loop bounds for each variable: [start, end). A variable the template does not use runs once, at 0. */
+function loopBounds(t: PathTemplate, range: ScanRange, only?: (v: PathVariable) => boolean) {
+  const e = extentOf(t, range);
+  const use = (v: PathVariable) => hasVariable(t, v) && (!only || only(v));
+  const aStart = hasVariable(t, "a") ? e.a0 : 0;
+  return {
+    aStart,
+    aEnd: use("a") ? e.a1 : hasVariable(t, "a") ? Math.max(aStart, Math.min(e.a1, aStart + 1)) : 1,
+    cEnd: use("c") ? 2 : 1,
+    iEnd: use("i") ? e.i1 : hasVariable(t, "i") ? Math.min(1, e.i1) : 1,
+  };
 }
 
 function concretePath(t: PathTemplate, a: number, c: number, i: number): number[] {
@@ -364,12 +424,11 @@ export function scanPrefixes(templates: PathTemplate[], range: ScanRange): numbe
   for (const t of templates) {
     const prefixLength = hardenedPrefixLength(t);
     const inPrefix = (v: PathVariable) => t.segments.slice(0, prefixLength).some((s) => s.variable === v);
-    const aMax = inPrefix("a") ? range.accounts : 1;
-    const cMax = inPrefix("c") ? 2 : 1;
-    const iMax = inPrefix("i") ? range.addresses : 1;
-    for (let a = 0; a < aMax; a++) {
-      for (let c = 0; c < cMax; c++) {
-        for (let i = 0; i < iMax; i++) {
+    if (templateKeyCount(t, range) === 0) continue;
+    const b = loopBounds(t, range, inPrefix);
+    for (let a = b.aStart; a < b.aEnd; a++) {
+      for (let c = 0; c < b.cEnd; c++) {
+        for (let i = 0; i < b.iEnd; i++) {
           const prefix = concretePath(t, a, c, i).slice(0, prefixLength);
           prefixes.set(prefix.join("/"), prefix);
         }
@@ -601,13 +660,11 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
     const run: TemplateRun = { template: t, planned: templateKeyCount(t, range), scanned: 0, source };
     result.runs.push(run);
     const prefixLength = hardenedPrefixLength(t);
-    const aMax = hasVariable(t, "a") ? range.accounts : 1;
-    const cMax = hasVariable(t, "c") ? 2 : 1;
-    const iMax = hasVariable(t, "i") ? range.addresses : 1;
+    const b = loopBounds(t, range);
     try {
-      for (let a = 0; a < aMax; a++) {
-        for (let c = 0; c < cMax; c++) {
-          for (let i = 0; i < iMax; i++) {
+      for (let a = b.aStart; a < b.aEnd; a++) {
+        for (let c = 0; c < b.cEnd; c++) {
+          for (let i = 0; i < b.iEnd; i++) {
             const publicKey = await publicKeyFor(concretePath(t, a, c, i), prefixLength);
             if (!publicKey) continue;
             const k = result.count++;

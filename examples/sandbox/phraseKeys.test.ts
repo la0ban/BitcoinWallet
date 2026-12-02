@@ -3,6 +3,9 @@ import * as finder from "./addressFinder";
 import * as reference from "./json/addressFinderVectors.json";
 import * as phrase from "./phraseKeys";
 
+// The full path list now includes Tron accounts up to 999, so scans in these tests take longer than jest's default.
+jest.setTimeout(120000);
+
 const ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 // The recovery phrase the repository's KeepKey emulator tests load (integration/src).
 const ALCOHOL = "alcohol woman abuse must during monitor noble actual mixed trade anger aisle";
@@ -222,10 +225,14 @@ describe("scanning from a public-keys file", () => {
   it("reports what the file was not prepared for instead of leaving it out silently", async () => {
     const file = phrase.buildPublicKeysFile(ABANDON, "", { accounts: 2, addresses: 8, now: NOW });
     const result = await scanFile(file, { accounts: 4, addresses: 3 });
+    const legacy = result.runs.find((r) => r.template.pattern === "m/44'/0'/a'/c/i") as finder.TemplateRun;
+    expect(legacy.error).toEqual("m/44'/0'/2' is not in the public-keys file");
+    expect(legacy.scanned).toEqual(2 * 2 * 3);
+    expect(legacy.planned).toEqual(4 * 2 * 3);
+    // The main Tron path is complete: the file holds Tron accounts up to 999 for the further-accounts check.
     const tron = result.runs.find((r) => r.template.pattern === "m/44'/195'/a'/0/i") as finder.TemplateRun;
-    expect(tron.error).toEqual("m/44'/195'/2' is not in the public-keys file");
-    expect(tron.scanned).toEqual(2 * 3);
-    expect(tron.planned).toEqual(4 * 3);
+    expect(tron.error).toBeUndefined();
+    expect(tron.scanned).toEqual(4 * 3);
     // Patterns that do not depend on the account number are complete.
     const root = result.runs.find((r) => r.template.pattern === "m/c/i") as finder.TemplateRun;
     expect(root.error).toBeUndefined();

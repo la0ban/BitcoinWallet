@@ -548,6 +548,15 @@ export function initAddressFinder(host: FinderHost): AddressFinder {
           )
         );
       }
+      if (!scannedDevice && failed.some((run) => /not in the public-keys file/.test(run.error || ""))) {
+        warn.append(
+          el(
+            "div",
+            undefined,
+            "The public-keys file is older or smaller than this scan needs. Make it again on the recovery-phrase page (a new file includes Tron accounts up to 999), then load the new file."
+          ).css("margin-top", "0.6em")
+        );
+      }
       $coverage.append(warn);
     }
 
